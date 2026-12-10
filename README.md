@@ -2,6 +2,14 @@
 
 Track **Gemini** and **Claude & GPT** weekly quota pacing, working-day budgets, and 5-hour limits in a terminal or inside Antigravity. These are shared quota buckets, not individual models' token counts.
 
+## Screenshots
+
+![Usage Gauge Pane](assets/screenshots/usage-gauge-pane.png)
+
+| Floating Pill | Floating Expanded |
+| --- | --- |
+| ![Floating Widget Pill](assets/screenshots/floating-pill.png) | ![Floating Widget Expanded](assets/screenshots/floating-expanded.png) |
+
 ## Terminal
 
 ```bash
@@ -77,7 +85,7 @@ npm run build:floating
 - **Build**: `npm run build:floating` requires a Rust toolchain (`cargo`) and runs `build:server`, `build:floating:ui`, and `cargo build --release --manifest-path floating/src-tauri/Cargo.toml`.
 - **Terminal launch**: `./bin/usage-gauge-floating` forwards arguments such as `--data_dir=...` to the binary. Set `USAGE_GAUGE_FLOATING_BIN` to override binary discovery.
 - **Usage Gauge pane toggle**: Click the floating toggle button in the **Usage Gauge** pane to open or close the widget via the app-only MCP tool `toggle_floating_gauge`. The launcher tracks the running process in `<dataDir>/floating.pid`.
-- **Controls**: Toggle between `5h` and `7d` in the pill (persisted in local storage), switch between Antigravity-only and all-apps always-on-top mode, expand/collapse pacing cards, and auto-refresh every 60 seconds.
+- **Controls**: Defaults to the `7d` (weekly) limit in the pill (`7d` / `5h` toggle persisted in local storage), click the pill bar to expand into compact pacing cards (collapse via `^`), switch between **Remain** and **Used** mode, toggle `Agy` / `All` for Antigravity-only (default) vs. all-apps always-on-top mode, and auto-refresh every 60 seconds (loading cached data first on startup).
 
 ## Experimental model menu overlay
 
