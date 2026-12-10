@@ -2,6 +2,7 @@ import { computeStructuredPayload } from './pacing.js';
 import type { UsageStore } from './store.js';
 import type {
   PoolId,
+  DedicatedPoolSnapshot,
   PoolSnapshot,
   StructuredGaugePayload,
   UsageConfig,
@@ -24,6 +25,10 @@ export class LocalSnapshotProvider implements UsageProvider {
 
   updateSnapshot(patch: Partial<Record<PoolId, Partial<PoolSnapshot>>>): UsageState {
     return this.store.updatePools(patch);
+  }
+
+  updateLiveSnapshot(patch: Partial<Record<PoolId, Partial<PoolSnapshot>>>, now: Date, dedicatedPools: DedicatedPoolSnapshot[]): UsageState {
+    return this.store.updatePools(patch, now, dedicatedPools);
   }
 
   saveConfig(patch: Partial<UsageConfig>): UsageConfig {

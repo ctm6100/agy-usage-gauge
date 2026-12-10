@@ -213,19 +213,19 @@ const HARNESS_HTML = `<!doctype html>
         const name = msg.params?.name;
         const args = msg.params?.arguments || {};
         if (name === 'save_config') {
-          state.config = { ...state.config, ...args };
-        } else if (name === 'update_usage_snapshot') {
-          if (args.gemini) {
-            state.timelines.gemini.pool.weeklyLeft = Number(args.gemini.weeklyLeft ?? state.timelines.gemini.pool.weeklyLeft);
-            state.timelines.gemini.pool.fiveHourLeft = Number(args.gemini.fiveHourLeft ?? state.timelines.gemini.pool.fiveHourLeft);
-            state.timelines.gemini.resetDaysLeft = Number(args.gemini.resetDays ?? state.timelines.gemini.resetDaysLeft);
-            state.timelines.gemini.resetHoursLeft = Number(args.gemini.resetHours ?? state.timelines.gemini.resetHoursLeft);
+          const { gemini, claude, ...configArgs } = args;
+          state.config = { ...state.config, ...configArgs };
+          if (gemini) {
+            state.timelines.gemini.pool.weeklyLeft = Number(gemini.weeklyLeft ?? state.timelines.gemini.pool.weeklyLeft);
+            state.timelines.gemini.pool.fiveHourLeft = Number(gemini.fiveHourLeft ?? state.timelines.gemini.pool.fiveHourLeft);
+            state.timelines.gemini.resetDaysLeft = Number(gemini.resetDays ?? state.timelines.gemini.resetDaysLeft);
+            state.timelines.gemini.resetHoursLeft = Number(gemini.resetHours ?? state.timelines.gemini.resetHoursLeft);
           }
-          if (args.claude) {
-            state.timelines.claude.pool.weeklyLeft = Number(args.claude.weeklyLeft ?? state.timelines.claude.pool.weeklyLeft);
-            state.timelines.claude.pool.fiveHourLeft = Number(args.claude.fiveHourLeft ?? state.timelines.claude.pool.fiveHourLeft);
-            state.timelines.claude.resetDaysLeft = Number(args.claude.resetDays ?? state.timelines.claude.resetDaysLeft);
-            state.timelines.claude.resetHoursLeft = Number(args.claude.resetHours ?? state.timelines.claude.resetHoursLeft);
+          if (claude) {
+            state.timelines.claude.pool.weeklyLeft = Number(claude.weeklyLeft ?? state.timelines.claude.pool.weeklyLeft);
+            state.timelines.claude.pool.fiveHourLeft = Number(claude.fiveHourLeft ?? state.timelines.claude.pool.fiveHourLeft);
+            state.timelines.claude.resetDaysLeft = Number(claude.resetDays ?? state.timelines.claude.resetDaysLeft);
+            state.timelines.claude.resetHoursLeft = Number(claude.resetHours ?? state.timelines.claude.resetHoursLeft);
           }
         }
         postToFrame({

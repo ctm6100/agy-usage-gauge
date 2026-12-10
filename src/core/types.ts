@@ -23,20 +23,31 @@ export interface PoolSnapshot {
   id: PoolId;
   name: string;
   /** Weekly quota remaining (0..100). */
-  weeklyLeft: number;
+  weeklyLeft: number | null;
   /** ISO timestamp when weekly quota resets. */
-  resetAt: string;
+  resetAt: string | null;
   /** 5-hour quota remaining (0..100). */
-  fiveHourLeft: number;
+  fiveHourLeft: number | null;
   /** Optional ISO timestamp when 5-hour quota resets. */
   fiveHourResetAt?: string;
   /** ISO timestamp when this snapshot was captured. */
   capturedAt: string;
 }
 
+export interface DedicatedPoolSnapshot {
+  id: 'argon' | 'carbon';
+  name: string;
+  weeklyLeft: number | null;
+  resetAt: string | null;
+  fiveHourLeft: number | null;
+  fiveHourResetAt?: string;
+  capturedAt: string;
+}
+
 export interface UsageState {
   config: UsageConfig;
   pools: Record<PoolId, PoolSnapshot>;
+  dedicatedPools?: DedicatedPoolSnapshot[];
 }
 
 export interface DaySegment {
@@ -62,6 +73,10 @@ export interface PoolTimeline {
   resetDaysLeft: number;
   resetHoursLeft: number;
   resetText: string;
+  todayText: string;
+  /** Chronological position on the working-day bar, from 0 to 100. */
+  todayPositionPct: number;
+  resetPositionPct: number;
   cycleRange: string;
   activeDays: DaySegment[];
   segmentCount: number;
@@ -77,17 +92,20 @@ export interface PoolTimeline {
 
 export interface HistoryEntry {
   timestamp: string;
-  geminiWeeklyLeft: number;
-  claudeWeeklyLeft: number;
-  geminiFiveHourLeft: number;
-  claudeFiveHourLeft: number;
+  geminiWeeklyLeft: number | null;
+  claudeWeeklyLeft: number | null;
+  geminiFiveHourLeft: number | null;
+  claudeFiveHourLeft: number | null;
 }
 
 export interface StructuredGaugePayload {
   now: string;
   config: UsageConfig;
-  timelines: Record<PoolId, PoolTimeline>;
+  pools: Record<PoolId, PoolSnapshot>;
+  dedicatedPools: DedicatedPoolSnapshot[];
+  timelines: Record<PoolId, PoolTimeline | null>;
   history: HistoryEntry[];
-  source?: 'live' | 'cached';
+  source?: 'live' | 'cached' | 'unavailable';
+  poolSources?: Record<PoolId, 'live' | 'cached' | 'unavailable'>;
   lastSyncedAt?: string;
 }

@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createSnapshotFromCountdown } from './pacing.js';
-import type { HistoryEntry, PoolId, PoolSnapshot, UsageConfig, UsageState } from './types.js';
+import type { DedicatedPoolSnapshot, HistoryEntry, PoolId, PoolSnapshot, UsageConfig, UsageState } from './types.js';
 
 const MAX_HISTORY_ENTRIES = 200;
 
@@ -19,8 +18,8 @@ export function createDefaultState(now: Date = new Date()): UsageState {
   return {
     config: { ...DEFAULT_CONFIG, workDays: [...DEFAULT_CONFIG.workDays], holidays: [] },
     pools: {
-      gemini: createSnapshotFromCountdown('gemini', 'Gemini', 54, 3, 1, 100, now),
-      claude: createSnapshotFromCountdown('claude', 'Claude & GPT', 42, 4, 4, 100, now),
+      gemini: { id: 'gemini', name: 'Gemini', weeklyLeft: null, resetAt: null, fiveHourLeft: null, capturedAt: '' },
+      claude: { id: 'claude', name: 'Claude & GPT', weeklyLeft: null, resetAt: null, fiveHourLeft: null, capturedAt: '' },
     },
   };
 }
@@ -143,12 +142,14 @@ export class UsageStore {
     return {
       config,
       pools: saved.pools,
+      dedicatedPools: Array.isArray(saved.dedicatedPools) ? saved.dedicatedPools : [],
     };
   }
 
   updatePools(
     updates: Partial<Record<PoolId, Partial<PoolSnapshot>>>,
     now: Date = new Date(),
+    dedicatedPools?: DedicatedPoolSnapshot[],
   ): UsageState {
     const state = this.getState();
     for (const id of ['gemini', 'claude'] as const) {
@@ -161,6 +162,7 @@ export class UsageStore {
         capturedAt: patch.capturedAt ?? now.toISOString(),
       };
     }
+    if (dedicatedPools) state.dedicatedPools = dedicatedPools;
     atomicWriteJson(this.statePath, state);
 
     const history = this.getHistory();

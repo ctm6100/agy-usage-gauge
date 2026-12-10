@@ -48,6 +48,7 @@ export function createSnapshotFromCountdown(
     weeklyLeft: clampPct(weeklyLeft),
     resetAt,
     fiveHourLeft: clampPct(fiveHourLeft),
+    fiveHourResetAt: undefined,
     capturedAt: now.toISOString(),
   };
 }
@@ -56,7 +57,10 @@ export function computePoolTimeline(
   pool: PoolSnapshot,
   config: UsageConfig,
   now: Date = new Date(),
-): PoolTimeline {
+): PoolTimeline | null {
+  if (pool.weeklyLeft === null || !pool.resetAt || !Number.isFinite(Date.parse(pool.resetAt))) {
+    return null;
+  }
   const resetDate = new Date(pool.resetAt);
   const msLeft = Math.max(0, resetDate.getTime() - now.getTime());
   const totalHoursLeft = Math.floor(msLeft / (1000 * 60 * 60));
@@ -126,6 +130,15 @@ export function computePoolTimeline(
   }
 
   const segmentCount = Math.max(1, activeDays.length);
+  const positionFor = (date: Date): number => {
+    if (!activeDays.length) return 0;
+    const dateStr = formatLocalDate(date);
+    const before = activeDays.filter((day) => day.dateStr < dateStr).length;
+    const included = activeDays.some((day) => day.dateStr === dateStr);
+    const seconds = date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds() + date.getMilliseconds() / 1000;
+    const fraction = included ? seconds / 86_400 : 0;
+    return ((before + fraction) / activeDays.length) * 100;
+  };
   const workDayUnitsLeft = activeDays.reduce((sum, seg) => sum + seg.weight, 0);
   const expectedRemainingPct = (workDayUnitsLeft / segmentCount) * 100;
   const expectedUsedPct = 100 - expectedRemainingPct;
@@ -142,6 +155,9 @@ export function computePoolTimeline(
     resetDaysLeft,
     resetHoursLeft,
     resetText,
+    todayText: `${pad2(now.getHours())}:${pad2(now.getMinutes())}`,
+    todayPositionPct: positionFor(now),
+    resetPositionPct: positionFor(resetDate),
     cycleRange,
     activeDays,
     segmentCount,
@@ -156,6 +172,17 @@ export function computePoolTimeline(
   };
 }
 
+export function updateTimelineClock(payload: StructuredGaugePayload, now: Date = new Date()): StructuredGaugePayload {
+  return {
+    ...payload,
+    now: now.toISOString(),
+    timelines: {
+      gemini: computePoolTimeline(payload.pools.gemini, payload.config, now),
+      claude: computePoolTimeline(payload.pools.claude, payload.config, now),
+    },
+  };
+}
+
 export function computeStructuredPayload(
   state: UsageState,
   history: HistoryEntry[],
@@ -164,6 +191,8 @@ export function computeStructuredPayload(
   return {
     now: now.toISOString(),
     config: state.config,
+    pools: state.pools,
+    dedicatedPools: state.dedicatedPools ?? [],
     timelines: {
       gemini: computePoolTimeline(state.pools.gemini, state.config, now),
       claude: computePoolTimeline(state.pools.claude, state.config, now),

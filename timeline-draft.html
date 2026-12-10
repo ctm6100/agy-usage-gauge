@@ -1,0 +1,935 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Usage Gauge — Timeline Marker Draft</title>
+  <style>
+    :root {
+      --bg: #131417;
+      --card: #1b1d22;
+      --content: #23262e;
+      --fg: #f3f4f6;
+      --muted: #9ca3af;
+      --border: rgba(255, 255, 255, 0.1);
+      --success: #34d399;
+      --warning: #fbbf24;
+      --inner-card: color-mix(in srgb, var(--fg) 7%, var(--card));
+      --track-bg: color-mix(in srgb, var(--fg) 12%, var(--card));
+      --used-fill: color-mix(in srgb, var(--fg) 34%, var(--card));
+      --app-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--app-font-sans);
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+      padding: 20px 16px 48px;
+    }
+
+    .page {
+      max-width: 820px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+
+    /* Draft Header Controls */
+    .draft-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .draft-title h1 {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .draft-title p {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .draft-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .segmented-pill {
+      display: inline-flex;
+      background: var(--card);
+      border-radius: 9999px;
+      padding: 2px;
+      border: 1px solid var(--border);
+    }
+
+    .segmented-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 5px 12px;
+      border-radius: 9999px;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .segmented-btn.active {
+      background: var(--content);
+      color: var(--fg);
+    }
+
+    /* Section Wrapper */
+    .variant-section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .variant-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 4px;
+    }
+
+    .variant-header h2 {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .rec-tag {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--success);
+      background: color-mix(in srgb, var(--success) 14%, transparent);
+      padding: 2px 7px;
+      border-radius: 9999px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .variant-desc {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .cards-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Pool Card (matches existing app) */
+    .pool-card {
+      background: var(--card);
+      border-radius: 20px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .pool-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .pool-identity {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .avatar-ring {
+      width: 34px;
+      height: 34px;
+      border-radius: 9999px;
+      padding: 2px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .avatar-ring.gemini {
+      background: #8b7cf6;
+    }
+
+    .avatar-ring.claude {
+      background: #f97316;
+    }
+
+    .avatar-inner {
+      width: 100%;
+      height: 100%;
+      border-radius: 9999px;
+      background: #131417;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .pool-title-col {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .pool-name {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .five-hour-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .five-hour-track {
+      position: relative;
+      height: 5px;
+      flex: 1;
+      max-width: 96px;
+      background: var(--track-bg);
+      border-radius: 9999px;
+      overflow: hidden;
+    }
+
+    .five-hour-fill {
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+    }
+
+    .five-hour-fill.gemini {
+      background: linear-gradient(90deg, #60a5fa 0%, #8b7cf6 52%, #e879f9 100%);
+    }
+
+    .five-hour-fill.claude {
+      background: linear-gradient(90deg, #fb923c 0%, #ea580c 100%);
+    }
+
+    .five-hour-pct {
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      color: var(--fg);
+    }
+
+    .pool-weekly-stat {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+    }
+
+    .weekly-pct-num {
+      font-size: 24px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+      line-height: 1;
+    }
+
+    .weekly-pct-unit {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    /* Inner Weekly Card */
+    .weekly-inner-card {
+      background: var(--inner-card);
+      border-radius: 16px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .weekly-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .weekly-cycle-text {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .flow-hint {
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--muted);
+      opacity: 0.7;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+
+    /* Bar */
+    .week-bar-wrap {
+      position: relative;
+      height: 12px;
+      width: 100%;
+      border-radius: 9999px;
+      background: var(--track-bg);
+    }
+
+    .week-bar-track {
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      overflow: hidden;
+    }
+
+    .week-bar-fill {
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      transition: clip-path 0.25s ease;
+    }
+
+    .week-bar-fill.gemini {
+      background: linear-gradient(90deg, #60a5fa 0%, #8b7cf6 52%, #e879f9 100%);
+    }
+
+    .week-bar-fill.claude {
+      background: linear-gradient(90deg, #fb923c 0%, #ea580c 100%);
+    }
+
+    .week-bar-fill.used {
+      background: var(--used-fill);
+    }
+
+    .week-bar-dividers {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      pointer-events: none;
+    }
+
+    .week-bar-seg {
+      flex: 1;
+      position: relative;
+    }
+
+    .week-bar-seg + .week-bar-seg::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--inner-card);
+    }
+
+    .pace-tick {
+      position: absolute;
+      top: -3px;
+      bottom: -3px;
+      width: 2px;
+      background: var(--fg);
+      opacity: 0.4;
+      border-radius: 1px;
+      transform: translateX(-50%);
+      z-index: 2;
+    }
+
+    .time-tick {
+      position: absolute;
+      top: -4px;
+      bottom: -4px;
+      width: 2px;
+      background: var(--fg);
+      border-radius: 1px;
+      transform: translateX(-50%);
+      z-index: 3;
+    }
+
+    .time-tick.reset {
+      background: var(--warning);
+    }
+
+    /* Day labels */
+    .week-days-row {
+      display: flex;
+      width: 100%;
+    }
+
+    .week-day-label {
+      flex: 1;
+      text-align: center;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--fg);
+      opacity: 0.5;
+    }
+
+    .week-day-label.is-today {
+      opacity: 1;
+      font-weight: 700;
+    }
+
+    /* Footer */
+    .weekly-bottom-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 2px;
+    }
+
+    .weekly-reset-text {
+      font-size: 11px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .today-badge {
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      white-space: nowrap;
+    }
+
+    .today-badge.negative {
+      color: var(--warning);
+      background: color-mix(in srgb, var(--warning) 14%, transparent);
+    }
+
+    /* =========================================================
+       VARIANT A: Split Timeline (Today pinned ABOVE, Reset BELOW)
+       Guaranteed zero overlap at any position
+       ========================================================= */
+    .tl-top-track {
+      position: relative;
+      height: 22px;
+      width: 100%;
+      margin-bottom: -2px;
+    }
+
+    .tl-pin {
+      position: absolute;
+      bottom: 0;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    .tl-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 9999px;
+      font-size: 10px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      line-height: 1.25;
+    }
+
+    .tl-pill.today {
+      color: var(--fg);
+      background: color-mix(in srgb, var(--fg) 14%, var(--card));
+      border: 1px solid color-mix(in srgb, var(--fg) 22%, transparent);
+    }
+
+    .tl-pill.reset {
+      color: var(--warning);
+      background: color-mix(in srgb, var(--warning) 12%, var(--card));
+      border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
+    }
+
+    .tl-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 9999px;
+      flex-shrink: 0;
+    }
+
+    .tl-dot.today {
+      background: var(--fg);
+    }
+
+    .tl-dot.reset {
+      background: var(--warning);
+    }
+
+    .tl-stem {
+      width: 1.5px;
+      height: 6px;
+      border-radius: 1px;
+    }
+
+    .tl-stem.today {
+      background: color-mix(in srgb, var(--fg) 75%, transparent);
+    }
+
+    .tl-stem.reset {
+      background: color-mix(in srgb, var(--warning) 80%, transparent);
+    }
+
+    /* Anchored stem stays exact at pos%, pill shifts cleanly within 0-100% */
+    .tl-stem-anchor {
+      position: absolute;
+      width: 1.5px;
+      transform: translateX(-50%);
+    }
+
+    .tl-top-track .tl-stem-anchor {
+      bottom: 0;
+      height: 6px;
+    }
+
+    .tl-top-track .tl-pill-anchor {
+      position: absolute;
+      bottom: 6px;
+    }
+
+    .tl-bottom-track {
+      position: relative;
+      height: 24px;
+      width: 100%;
+      margin-top: -2px;
+    }
+
+    .tl-bottom-track .tl-stem-anchor {
+      top: 0;
+      height: 6px;
+    }
+
+    .tl-bottom-track .tl-pill-anchor {
+      position: absolute;
+      top: 6px;
+    }
+
+    /* =========================================================
+       VARIANT B: Unified Top Callout Track (Both pins above bar)
+       Compact bottom; smartly lifts Today if colliding with Reset
+       ========================================================= */
+    .tl-dual-top {
+      position: relative;
+      height: 24px;
+      width: 100%;
+      margin-bottom: -2px;
+      transition: height 0.2s ease;
+    }
+
+    .tl-dual-top.staggered {
+      height: 46px;
+    }
+
+    .tl-dual-top .tl-stem-anchor {
+      bottom: 0;
+      height: 6px;
+    }
+
+    .tl-dual-top.staggered .tl-stem-anchor.today {
+      height: 28px;
+    }
+
+    .tl-dual-top .tl-pill-anchor {
+      position: absolute;
+      bottom: 6px;
+    }
+
+    .tl-dual-top.staggered .tl-pill-anchor.today {
+      bottom: 28px;
+    }
+
+    /* =========================================================
+       VARIANT C: Bottom Timeline Ruler Rail
+       Dedicated 1px axis below days with nodes + labels
+       ========================================================= */
+    .tl-rail-wrap {
+      position: relative;
+      padding-top: 10px;
+      height: 36px;
+      width: 100%;
+    }
+
+    .tl-rail-wrap.staggered {
+      height: 54px;
+    }
+
+    .tl-rail-line {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 10px;
+      height: 1px;
+      background: color-mix(in srgb, var(--fg) 16%, transparent);
+    }
+
+    .tl-rail-node {
+      position: absolute;
+      top: 10px;
+      width: 7px;
+      height: 7px;
+      border-radius: 9999px;
+      transform: translate(-50%, -50%);
+      z-index: 2;
+    }
+
+    .tl-rail-node.today {
+      background: var(--fg);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg) 18%, transparent);
+    }
+
+    .tl-rail-node.reset {
+      background: var(--warning);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent);
+    }
+
+    .tl-rail-label {
+      position: absolute;
+      top: 18px;
+      font-size: 10px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      line-height: 1.2;
+    }
+
+    .tl-rail-label.today {
+      color: var(--fg);
+    }
+
+    .tl-rail-label.reset {
+      color: var(--warning);
+    }
+
+    .tl-rail-wrap.staggered .tl-rail-label.today {
+      top: 35px;
+    }
+
+    .tl-rail-drop {
+      display: none;
+    }
+
+    .tl-rail-wrap.staggered .tl-rail-drop.today {
+      display: block;
+      position: absolute;
+      top: 13px;
+      height: 20px;
+      width: 1px;
+      background: color-mix(in srgb, var(--fg) 35%, transparent);
+      transform: translateX(-50%);
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="draft-header">
+      <div class="draft-title">
+        <h1>Timeline Marker Layout Drafts</h1>
+        <p>Using your exact live snapshot (Thu 21:03 · Gemini 35% left · Claude &amp; GPT 42% left)</p>
+      </div>
+      <div class="draft-controls">
+        <div class="segmented-pill" role="group" aria-label="Color Mode">
+          <button class="segmented-btn active" data-mode="remaining" type="button">Remain (← Time)</button>
+          <button class="segmented-btn" data-mode="used" type="button">Used (Time →)</button>
+        </div>
+        <div class="segmented-pill" role="group" aria-label="Collision Test">
+          <button class="segmented-btn active" data-scenario="normal" type="button">Current (Thu 21:03)</button>
+          <button class="segmented-btn" data-scenario="near-reset" type="button">Near Reset (Overlap Test)</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Option A -->
+    <section class="variant-section">
+      <div class="variant-header">
+        <h2>Option A · Split Timeline (Today Above, Reset Below) <span class="rec-tag">Recommended</span></h2>
+        <span class="variant-desc">Zero collision even 1 minute before reset; clear visual stems to each tick</span>
+      </div>
+      <div class="cards-stack" id="variant-a"></div>
+    </section>
+
+    <!-- Option B -->
+    <section class="variant-section">
+      <div class="variant-header">
+        <h2>Option B · Dual Callouts Above Bar</h2>
+        <span class="variant-desc">Ultra-clean bottom area; auto-staggers Today upward only when near Reset</span>
+      </div>
+      <div class="cards-stack" id="variant-b"></div>
+    </section>
+
+    <!-- Option C -->
+    <section class="variant-section">
+      <div class="variant-header">
+        <h2>Option C · Bottom Timeline Axis Rail</h2>
+        <span class="variant-desc">Dedicated timeline ruler below the weekday labels with glowing nodes</span>
+      </div>
+      <div class="cards-stack" id="variant-c"></div>
+    </section>
+  </main>
+
+  <script>
+    const POOLS = [
+      {
+        id: 'gemini',
+        name: 'Gemini',
+        initial: 'G',
+        weeklyLeft: 35,
+        fiveHourLeft: 100,
+        cycle: '6d (12/07 - 12/13) · Live · 2026/12/10 下午9:03:17',
+        daysAsc: [
+          { label: 'Mon', isToday: false },
+          { label: 'Tue', isToday: false },
+          { label: 'Wed', isToday: false },
+          { label: 'Thu', isToday: true },
+          { label: 'Fri', isToday: false },
+          { label: 'Sat', isToday: false },
+        ],
+        paceUsedPct: 50,
+        todayUsedPct: 66.7,
+        resetUsedPct: 99.0,
+        todayText: '21:03',
+        resetText: 'Sun 14:22',
+        resetsIn: '2d 17h',
+        delta: '-15%',
+      },
+      {
+        id: 'claude',
+        name: 'Claude & GPT',
+        initial: 'C',
+        weeklyLeft: 42,
+        fiveHourLeft: 100,
+        cycle: '6d (12/08 - 12/14) · Live · 2026/12/10 下午9:03:17',
+        daysAsc: [
+          { label: 'Tue', isToday: false },
+          { label: 'Wed', isToday: false },
+          { label: 'Thu', isToday: true },
+          { label: 'Fri', isToday: false },
+          { label: 'Sat', isToday: false },
+          { label: 'Mon', isToday: false },
+        ],
+        paceUsedPct: 33.3,
+        todayUsedPct: 50.0,
+        resetUsedPct: 98.5,
+        todayText: '21:03',
+        resetText: 'Mon 17:17',
+        resetsIn: '3d 20h',
+        delta: '-24%',
+      },
+    ];
+
+    let colorMode = 'remaining';
+    let scenario = 'normal';
+
+    function renderBarAndHeader(pool, timelineBodyHtml) {
+      const isUsed = colorMode === 'used';
+      const weeklyPct = isUsed ? 100 - pool.weeklyLeft : pool.weeklyLeft;
+      const fiveHourPct = isUsed ? 100 - pool.fiveHourLeft : pool.fiveHourLeft;
+
+      return `
+        <article class="pool-card">
+          <div class="pool-header">
+            <div class="pool-identity">
+              <div class="avatar-ring ${pool.id}">
+                <div class="avatar-inner">${pool.initial}</div>
+              </div>
+              <div class="pool-title-col">
+                <div class="pool-name">${pool.name}</div>
+                <div class="five-hour-row">
+                  <span>5h</span>
+                  <div class="five-hour-track">
+                    <div class="five-hour-fill ${pool.id}" style="clip-path: inset(0 ${100 - fiveHourPct}% 0 0 round 9999px);"></div>
+                  </div>
+                  <span class="five-hour-pct">${fiveHourPct}%</span>
+                </div>
+              </div>
+            </div>
+            <div class="pool-weekly-stat">
+              <span class="weekly-pct-num">${weeklyPct}%</span>
+              <span class="weekly-pct-unit">${isUsed ? 'used' : 'left'}</span>
+            </div>
+          </div>
+
+          <div class="weekly-inner-card">
+            <div class="weekly-top-row">
+              <span class="weekly-cycle-text">Weekly · ${pool.cycle}</span>
+              <span class="flow-hint">${isUsed ? 'Time →' : '← Time'}</span>
+            </div>
+            ${timelineBodyHtml}
+            <div class="weekly-bottom-row">
+              <span class="weekly-reset-text">Resets in ${scenario === 'near-reset' ? '0d 3h' : pool.resetsIn}</span>
+              <span class="today-badge negative">Today ${pool.delta}</span>
+            </div>
+          </div>
+        </article>
+      `;
+    }
+
+    function computePositions(pool) {
+      const isUsed = colorMode === 'used';
+      const todayUsed = scenario === 'near-reset' ? 93.5 : pool.todayUsedPct;
+      const todayPos = isUsed ? todayUsed : 100 - todayUsed;
+      const resetPos = isUsed ? pool.resetUsedPct : 100 - pool.resetUsedPct;
+      const pacePos = isUsed ? pool.paceUsedPct : 100 - pool.paceUsedPct;
+      const weeklyPct = isUsed ? 100 - pool.weeklyLeft : pool.weeklyLeft;
+      const clipRight = 100 - weeklyPct;
+
+      const weeklyBarsHtml = isUsed
+        ? `
+          <div class="week-bar-fill ${pool.id}" style="clip-path: inset(0 0 0 ${weeklyPct}%);"></div>
+          <div class="week-bar-fill used" style="clip-path: inset(0 ${clipRight}% 0 0);"></div>
+        `
+        : `<div class="week-bar-fill ${pool.id}" style="clip-path: inset(0 ${clipRight}% 0 0 round 9999px);"></div>`;
+
+      const days = isUsed ? pool.daysAsc : [...pool.daysAsc].reverse();
+      const daysHtml = days
+        .map((d) => `<span class="week-day-label${d.isToday ? ' is-today' : ''}">${d.label}</span>`)
+        .join('');
+
+      const dividersHtml = days.map(() => `<div class="week-bar-seg"></div>`).join('');
+
+      const barHtml = `
+        <div class="week-bar-wrap">
+          <div class="week-bar-track">${weeklyBarsHtml}</div>
+          <div class="week-bar-dividers">${dividersHtml}</div>
+          <div class="pace-tick" style="left: ${pacePos}%;"></div>
+          <div class="time-tick today" style="left: ${todayPos}%;"></div>
+          <div class="time-tick reset" style="left: ${resetPos}%;"></div>
+        </div>
+      `;
+
+      const todayLabel = scenario === 'near-reset' ? 'Sun 11:20' : pool.todayText;
+      const isColliding = Math.abs(todayPos - resetPos) < 22;
+
+      return { todayPos, resetPos, barHtml, daysHtml, todayLabel, isColliding };
+    }
+
+    function renderAll() {
+      const a = [];
+      const b = [];
+      const c = [];
+
+      for (const pool of POOLS) {
+        const { todayPos, resetPos, barHtml, daysHtml, todayLabel, isColliding } = computePositions(pool);
+
+        // Option A: Split Timeline (Today pinned above bar, Reset pinned below days)
+        const bodyA = `
+          <div class="tl-top-track">
+            <span class="tl-pill-anchor" style="left: ${todayPos}%; transform: translateX(-${todayPos}%);">
+              <span class="tl-pill today"><span class="tl-dot today"></span>Today ${todayLabel}</span>
+            </span>
+            <span class="tl-stem-anchor tl-stem today" style="left: ${todayPos}%;"></span>
+          </div>
+          ${barHtml}
+          <div class="week-days-row">${daysHtml}</div>
+          <div class="tl-bottom-track">
+            <span class="tl-stem-anchor tl-stem reset" style="left: ${resetPos}%;"></span>
+            <span class="tl-pill-anchor" style="left: ${resetPos}%; transform: translateX(-${resetPos}%);">
+              <span class="tl-pill reset"><span class="tl-dot reset"></span>Reset ${pool.resetText}</span>
+            </span>
+          </div>
+        `;
+        a.push(renderBarAndHeader(pool, bodyA));
+
+        // Option B: Dual Callouts Above Bar (auto-staggers on collision)
+        const bodyB = `
+          <div class="tl-dual-top${isColliding ? ' staggered' : ''}">
+            <span class="tl-pill-anchor reset" style="left: ${resetPos}%; transform: translateX(-${resetPos}%);">
+              <span class="tl-pill reset"><span class="tl-dot reset"></span>Reset ${pool.resetText}</span>
+            </span>
+            <span class="tl-stem-anchor tl-stem reset" style="left: ${resetPos}%;"></span>
+
+            <span class="tl-pill-anchor today" style="left: ${todayPos}%; transform: translateX(-${todayPos}%);">
+              <span class="tl-pill today"><span class="tl-dot today"></span>Today ${todayLabel}</span>
+            </span>
+            <span class="tl-stem-anchor tl-stem today" style="left: ${todayPos}%;"></span>
+          </div>
+          ${barHtml}
+          <div class="week-days-row">${daysHtml}</div>
+        `;
+        b.push(renderBarAndHeader(pool, bodyB));
+
+        // Option C: Bottom Timeline Ruler Rail
+        const bodyC = `
+          ${barHtml}
+          <div class="week-days-row">${daysHtml}</div>
+          <div class="tl-rail-wrap${isColliding ? ' staggered' : ''}">
+            <div class="tl-rail-line"></div>
+            <span class="tl-rail-node reset" style="left: ${resetPos}%;"></span>
+            <span class="tl-rail-label reset" style="left: ${resetPos}%; transform: translateX(-${resetPos}%);">Reset ${pool.resetText}</span>
+
+            <span class="tl-rail-node today" style="left: ${todayPos}%;"></span>
+            <span class="tl-rail-drop today" style="left: ${todayPos}%;"></span>
+            <span class="tl-rail-label today" style="left: ${todayPos}%; transform: translateX(-${todayPos}%);">Today ${todayLabel}</span>
+          </div>
+        `;
+        c.push(renderBarAndHeader(pool, bodyC));
+      }
+
+      document.getElementById('variant-a').innerHTML = a.join('');
+      document.getElementById('variant-b').innerHTML = b.join('');
+      document.getElementById('variant-c').innerHTML = c.join('');
+    }
+
+    document.querySelectorAll('[data-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        colorMode = btn.dataset.mode;
+        document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('active', b === btn));
+        renderAll();
+      });
+    });
+
+    document.querySelectorAll('[data-scenario]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        scenario = btn.dataset.scenario;
+        document.querySelectorAll('[data-scenario]').forEach((b) => b.classList.toggle('active', b === btn));
+        renderAll();
+      });
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

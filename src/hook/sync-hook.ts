@@ -34,11 +34,11 @@ export function resolveHookDataDir(argv: string[]): string {
       if (value) return value;
     }
   }
-  const pluginData = process.env.PLUGIN_DATA?.trim();
-  if (pluginData) return pluginData;
-
   const envDir = process.env.USAGE_GAUGE_DATA_DIR?.trim();
   if (envDir) return envDir;
+
+  const pluginData = process.env.PLUGIN_DATA?.trim();
+  if (pluginData) return pluginData;
 
   return path.join(os.homedir(), '.gemini/antigravity/plugin_data/agy-usage-gauge');
 }
@@ -56,6 +56,7 @@ export async function runSyncHook(opts: SyncHookOptions): Promise<SyncHookResult
     const latestTs = Math.max(
       Number.isFinite(geminiTs) ? geminiTs : 0,
       Number.isFinite(claudeTs) ? claudeTs : 0,
+      ...(state.dedicatedPools ?? []).map((pool) => Date.parse(pool.capturedAt) || 0),
     );
     if (latestTs > 0 && now.getTime() - latestTs < debounceMs) {
       return { synced: false, reason: 'debounced' };
@@ -70,8 +71,8 @@ export async function runSyncHook(opts: SyncHookOptions): Promise<SyncHookResult
     fetchImpl: opts.fetchImpl,
   });
 
-  if (patch && (patch.gemini || patch.claude)) {
-    store.updatePools(patch, now);
+  if (patch && (patch.gemini || patch.claude || patch.dedicatedPools?.length)) {
+    store.updatePools(patch, now, patch.dedicatedPools ?? []);
     return { synced: true };
   }
 

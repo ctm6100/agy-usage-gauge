@@ -5,7 +5,10 @@
       "args": [
         "${PLUGIN_ROOT}/bin/usage-gauge-server",
         "--data_dir=${PLUGIN_DATA}"
-      ]
+      ],
+      "env": {
+        "USAGE_GAUGE_VIEW_USAGE_OVERLAY": "1"
+      }
     }
   }
 }

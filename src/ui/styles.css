@@ -440,11 +440,135 @@ body {
   bottom: -3px;
   width: 2px;
   background: var(--fg);
-  opacity: 0.75;
+  opacity: 0.45;
   border-radius: 1px;
   transform: translateX(-50%);
   pointer-events: none;
   z-index: 2;
+}
+
+.time-tick {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  background: var(--fg);
+  border-radius: 1px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.time-tick.reset {
+  background: var(--warning);
+}
+
+.flow-hint {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  opacity: 0.7;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tl-top-track {
+  position: relative;
+  height: 24px;
+  width: 100%;
+  margin-bottom: -6px;
+}
+
+.tl-bottom-track {
+  position: relative;
+  height: 24px;
+  width: 100%;
+  margin-top: -4px;
+}
+
+.tl-pill-anchor {
+  position: absolute;
+}
+
+.tl-top-track .tl-pill-anchor {
+  bottom: 6px;
+}
+
+.tl-bottom-track .tl-pill-anchor {
+  top: 6px;
+}
+
+.tl-stem-anchor {
+  position: absolute;
+  width: 1.5px;
+  height: 6px;
+  transform: translateX(-50%);
+  border-radius: 1px;
+  pointer-events: none;
+}
+
+.tl-top-track .tl-stem-anchor {
+  bottom: 0;
+}
+
+.tl-bottom-track .tl-stem-anchor {
+  top: 0;
+}
+
+.tl-stem.today {
+  background: color-mix(in srgb, var(--fg) 75%, transparent);
+}
+
+.tl-stem.reset {
+  background: color-mix(in srgb, var(--warning) 80%, transparent);
+}
+
+.tl-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  line-height: 1.25;
+}
+
+.tl-pill.today {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 14%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--fg) 22%, transparent);
+}
+
+.tl-pill.reset {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
+}
+
+.tl-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.tl-dot.today {
+  background: var(--fg);
+}
+
+.tl-dot.reset {
+  background: var(--warning);
+}
+
+.weekly-bottom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 /* Week Day Labels */

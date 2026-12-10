@@ -14,6 +14,7 @@ import { HybridLiveProvider } from '../core/live-provider.js';
 import { createSnapshotFromCountdown } from '../core/pacing.js';
 import { UsageStore } from '../core/store.js';
 import type { PoolId, PoolSnapshot, StructuredGaugePayload } from '../core/types.js';
+import { startUsageOverlay } from './usage-overlay.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_URI = 'ui://usage-gauge/app.html';
@@ -31,7 +32,9 @@ function resolveDataDir(argv: string[]): string {
   }
   const envDir = process.env.USAGE_GAUGE_DATA_DIR?.trim();
   if (envDir) return envDir;
-  return path.join(os.homedir(), '.gemini/config/plugins/agy-usage-gauge-data');
+  const pluginData = process.env.PLUGIN_DATA?.trim();
+  if (pluginData) return pluginData;
+  return path.join(os.homedir(), '.gemini/antigravity/plugin_data/agy-usage-gauge');
 }
 
 function resolveAppHtmlPath(): string {
@@ -41,12 +44,18 @@ function resolveAppHtmlPath(): string {
 }
 
 function formatPayloadSummary(payload: StructuredGaugePayload): string {
-  const g = payload.timelines.gemini;
-  const c = payload.timelines.claude;
-  return [
-    `Gemini: ${g.pool.weeklyLeft}% weekly left (${g.resetText}), ${g.pool.fiveHourLeft}% 5h left, safe/workday ${g.safePerWorkDay.toFixed(1)}%, delta ${g.delta >= 0 ? '+' : ''}${g.delta.toFixed(1)}%`,
-    `Claude & GPT: ${c.pool.weeklyLeft}% weekly left (${c.resetText}), ${c.pool.fiveHourLeft}% 5h left, safe/workday ${c.safePerWorkDay.toFixed(1)}%, delta ${c.delta >= 0 ? '+' : ''}${c.delta.toFixed(1)}%`,
-  ].join('\n');
+  const summaries = (['gemini', 'claude'] as const).map((id) => {
+    const pool = payload.pools[id];
+    const timeline = payload.timelines[id];
+    const status = payload.poolSources?.[id] ?? (pool.capturedAt ? 'cached' : 'unavailable');
+    const weekly = pool.weeklyLeft === null ? 'unavailable' : `${pool.weeklyLeft}%`;
+    const fiveHour = pool.fiveHourLeft === null ? 'unavailable' : `${pool.fiveHourLeft}%`;
+    return `${pool.name} (${status}): ${weekly} weekly left, ${fiveHour} 5h left${timeline ? `, resets ${timeline.resetText}, safe/workday ${timeline.safePerWorkDay.toFixed(1)}%` : ''}`;
+  });
+  for (const pool of payload.dedicatedPools) {
+    summaries.push(`${pool.name} (${payload.source === 'live' ? 'live' : 'cached'}): ${pool.weeklyLeft === null ? 'unavailable' : `${pool.weeklyLeft}%`} weekly left, ${pool.fiveHourLeft === null ? 'unavailable' : `${pool.fiveHourLeft}%`} 5h left`);
+  }
+  return summaries.join('\n');
 }
 
 const poolInputSchema = z
@@ -62,6 +71,14 @@ async function main(): Promise<void> {
   const dataDir = resolveDataDir(process.argv.slice(2));
   const store = new UsageStore(dataDir);
   const provider = new HybridLiveProvider(store);
+  if (process.env.USAGE_GAUGE_VIEW_USAGE_OVERLAY === '1') {
+    try {
+      const stopOverlay = await startUsageOverlay(provider, path.resolve(__dirname, '../../overlay.js'));
+      process.stdin.once('end', stopOverlay);
+    } catch (error) {
+      console.error(`[agy-usage-gauge] Cannot start View Usage overlay: ${(error as Error).message}`);
+    }
+  }
 
   const server = new McpServer({
     name: 'agy-usage-gauge',
@@ -124,63 +141,8 @@ async function main(): Promise<void> {
       },
     },
     async () => {
-      const payload = await provider.refreshFromLive();
-      return {
-        content: [
-          {
-            type: 'text',
-            text: formatPayloadSummary(payload),
-          },
-        ],
-        structuredContent: payload as unknown as Record<string, unknown>,
-      };
-    },
-  );
-
-  registerAppTool(
-    server,
-    'update_usage_snapshot',
-    {
-      title: 'Update Usage Snapshot',
-      description:
-        'Update Gemini and/or Claude & GPT usage quota snapshot from View Usage values (weeklyLeft %, resetDays, resetHours, fiveHourLeft %).',
-      inputSchema: {
-        gemini: poolInputSchema,
-        claude: poolInputSchema,
-      },
-      _meta: {
-        ui: {
-          resourceUri: APP_URI,
-        },
-      },
-    },
-    async ({ gemini, claude }) => {
-      const now = new Date();
-      const patch: Partial<Record<PoolId, Partial<PoolSnapshot>>> = {};
-      if (gemini) {
-        patch.gemini = createSnapshotFromCountdown(
-          'gemini',
-          'Gemini',
-          gemini.weeklyLeft,
-          gemini.resetDays,
-          gemini.resetHours,
-          gemini.fiveHourLeft,
-          now,
-        );
-      }
-      if (claude) {
-        patch.claude = createSnapshotFromCountdown(
-          'claude',
-          'Claude & GPT',
-          claude.weeklyLeft,
-          claude.resetDays,
-          claude.resetHours,
-          claude.fiveHourLeft,
-          now,
-        );
-      }
-      provider.updateSnapshot(patch);
-      const payload = { ...provider.getPayload(now), source: 'cached' as const };
+      const supportsUi = Boolean(server.server.getClientCapabilities()?.extensions?.['io.modelcontextprotocol/ui']);
+      const payload = supportsUi ? provider.getCachedPayload() : await provider.refreshFromLive();
       return {
         content: [
           {
@@ -198,7 +160,7 @@ async function main(): Promise<void> {
     'save_config',
     {
       title: 'Save Usage Gauge Config',
-      description: 'Persist Usage Gauge working-day, reserve, and color-mode settings.',
+      description: 'Persist Usage Gauge working-day, reserve, color-mode settings, and optional manual snapshots.',
       inputSchema: {
         workDays: z.array(z.number().int().min(0).max(6)).optional(),
         workStartHour: z.number().int().min(0).max(23).optional(),
@@ -207,6 +169,8 @@ async function main(): Promise<void> {
         colorMode: z.enum(['remaining', 'used']).optional(),
         reservePct: z.number().min(0).max(50).optional(),
         holidays: z.array(z.string()).optional(),
+        gemini: poolInputSchema,
+        claude: poolInputSchema,
       },
       _meta: {
         ui: {
@@ -214,9 +178,36 @@ async function main(): Promise<void> {
         },
       },
     },
-    async (args) => {
-      provider.saveConfig(args);
-      const payload = provider.getPayload();
+    async ({ gemini, claude, ...configPatch }) => {
+      const now = new Date();
+      if (gemini || claude) {
+        const patch: Partial<Record<PoolId, Partial<PoolSnapshot>>> = {};
+        if (gemini) {
+          patch.gemini = createSnapshotFromCountdown(
+            'gemini',
+            'Gemini',
+            gemini.weeklyLeft,
+            gemini.resetDays,
+            gemini.resetHours,
+            gemini.fiveHourLeft,
+            now,
+          );
+        }
+        if (claude) {
+          patch.claude = createSnapshotFromCountdown(
+            'claude',
+            'Claude & GPT',
+            claude.weeklyLeft,
+            claude.resetDays,
+            claude.resetHours,
+            claude.fiveHourLeft,
+            now,
+          );
+        }
+        provider.updateSnapshot(patch);
+      }
+      provider.saveConfig(configPatch);
+      const payload = provider.getPayload(now);
       return {
         content: [
           {
@@ -235,15 +226,15 @@ async function main(): Promise<void> {
     {
       title: 'Get Usage State',
       description: 'Return the current Usage Gauge state, pacing timelines, and history.',
-      inputSchema: {},
+      inputSchema: { refresh: z.boolean().optional() },
       _meta: {
         ui: {
           visibility: ['app'],
         },
       },
     },
-    async () => {
-      const payload = await provider.refreshFromLive();
+    async ({ refresh }) => {
+      const payload = refresh === false ? provider.getCachedPayload() : await provider.refreshFromLive();
       return {
         content: [
           {

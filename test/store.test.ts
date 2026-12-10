@@ -37,8 +37,8 @@ describe('UsageStore', () => {
 
   it('initializes default state and config', () => {
     const state = store.getState();
-    assert.equal(state.pools.gemini.weeklyLeft, 54);
-    assert.equal(state.pools.claude.weeklyLeft, 42);
+    assert.equal(state.pools.gemini.weeklyLeft, null);
+    assert.equal(state.pools.claude.weeklyLeft, null);
     assert.deepEqual(state.config.workDays, [1, 2, 3, 4, 5]);
   });
 

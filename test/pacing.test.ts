@@ -4,9 +4,11 @@ import {
   computePoolTimeline,
   computeStructuredPayload,
   createSnapshotFromCountdown,
+  updateTimelineClock,
 } from '../src/core/pacing.js';
 import { DEFAULT_CONFIG } from '../src/core/store.js';
 import type { UsageConfig } from '../src/core/types.js';
+import { renderPoolCard } from '../src/ui/pool-cards.js';
 
 describe('createSnapshotFromCountdown', () => {
   it('creates a snapshot with resetAt offset by days and hours', () => {
@@ -43,6 +45,7 @@ describe('computePoolTimeline', () => {
     };
 
     const timeline = computePoolTimeline(pool, DEFAULT_CONFIG, now);
+    assert.ok(timeline);
     assert.equal(timeline.resetDaysLeft, 2);
     assert.equal(timeline.resetHoursLeft, 4);
     assert.equal(timeline.resetText, 'Fri 16:00');
@@ -56,6 +59,8 @@ describe('computePoolTimeline', () => {
     assert.equal(timeline.delta, 0);
     assert.equal(timeline.safePerWorkDay, 20);
     assert.equal(timeline.todayBudget, 20);
+    assert.equal(timeline.todayPositionPct, 50);
+    assert.ok(Math.abs(timeline.resetPositionPct - (280 / 3)) < 1e-8);
   });
 
   it('excludes holidays from active workdays', () => {
@@ -75,6 +80,7 @@ describe('computePoolTimeline', () => {
     };
 
     const timeline = computePoolTimeline(pool, config, now);
+    assert.ok(timeline);
     assert.equal(timeline.segmentCount, 4); // Mon, Tue, Wed, Fri
     assert.equal(timeline.workDayUnitsLeft, 2); // Wed, Fri
     assert.equal(timeline.expectedRemainingPct, 50);
@@ -99,6 +105,7 @@ describe('computePoolTimeline', () => {
     };
 
     const timeline = computePoolTimeline(pool, config, now);
+    assert.ok(timeline);
     assert.equal(timeline.workDayUnitsLeft, 2.5); // 0.5 (Wed) + 1 (Thu) + 1 (Fri)
     assert.equal(timeline.safePerWorkDay, 20); // 50 / 2.5
     assert.equal(timeline.todayBudget, 10); // 20 * 0.5
@@ -121,6 +128,7 @@ describe('computePoolTimeline', () => {
     };
 
     const timeline = computePoolTimeline(pool, config, now);
+    assert.ok(timeline);
     assert.equal(timeline.usableLeft, 30);
     assert.equal(timeline.safePerWorkDay, 10);
   });
@@ -139,7 +147,90 @@ describe('computePoolTimeline', () => {
       now,
     );
     assert.equal(payload.now, now.toISOString());
-    assert.equal(payload.timelines.gemini.pool.weeklyLeft, 54);
-    assert.equal(payload.timelines.claude.pool.weeklyLeft, 42);
+    assert.equal(payload.timelines.gemini?.pool.weeklyLeft, 54);
+    assert.equal(payload.timelines.claude?.pool.weeklyLeft, 42);
+  });
+
+  it('places excluded-day markers at workday boundaries', () => {
+    const now = new Date(2026, 11, 12, 12, 0); // Saturday
+    const reset = new Date(2026, 11, 13, 14, 22); // Sunday
+    const pool = createSnapshotFromCountdown('gemini', 'Gemini', 50, 1, 0, 40, now);
+    pool.resetAt = reset.toISOString();
+    const timeline = computePoolTimeline(pool, DEFAULT_CONFIG, now);
+    assert.ok(timeline);
+    assert.equal(timeline.todayPositionPct, 100);
+    assert.equal(timeline.resetPositionPct, 100);
+    assert.equal(timeline.todayText, '12:00');
+    assert.equal(timeline.resetText, 'Sun 14:22');
+    const later = computePoolTimeline(pool, DEFAULT_CONFIG, new Date(2026, 11, 12, 21, 0));
+    assert.equal(later?.todayPositionPct, timeline.todayPositionPct);
+  });
+
+  it('positions Now and Claude reset using the full local day', () => {
+    const now = new Date(2026, 11, 10, 21, 33);
+    const reset = new Date(2026, 11, 14, 17, 17);
+    const pool = createSnapshotFromCountdown('claude', 'Claude & GPT', 42, 4, 0, 100, now);
+    pool.resetAt = reset.toISOString();
+    const config = { ...DEFAULT_CONFIG, workDays: [1, 2, 3, 4, 5, 6] };
+    const timeline = computePoolTimeline(pool, config, now);
+    assert.ok(timeline);
+    assert.ok(Math.abs(timeline.todayPositionPct - ((2 + 1293 / 1440) / 6 * 100)) < 1e-8);
+    assert.ok(Math.abs(timeline.resetPositionPct - ((5 + 1037 / 1440) / 6 * 100)) < 1e-8);
+    const later = computePoolTimeline(pool, config, new Date(2026, 11, 10, 22, 33));
+    assert.ok(later);
+    assert.ok(Math.abs(later.todayPositionPct - timeline.todayPositionPct - (100 / 144)) < 1e-8);
+  });
+
+  it('advances cached timeline clocks without changing quota or source', () => {
+    const now = new Date(2026, 11, 9, 12, 0);
+    const pool = createSnapshotFromCountdown('gemini', 'Gemini', 50, 2, 4, 70, now);
+    const payload = {
+      ...computeStructuredPayload({ config: DEFAULT_CONFIG, pools: { gemini: pool, claude: { ...pool, id: 'claude' } } }, [], now),
+      source: 'cached' as const,
+    };
+    const updated = updateTimelineClock(payload, new Date(2026, 11, 9, 13, 0));
+    assert.equal(updated.timelines.gemini?.todayText, '13:00');
+    assert.ok(updated.timelines.gemini!.todayPositionPct > payload.timelines.gemini!.todayPositionPct);
+    assert.equal(updated.pools.gemini.weeklyLeft, 50);
+    assert.equal(updated.source, 'cached');
+  });
+
+  it('reverses remaining day order and marker positions but preserves used order', () => {
+    const now = new Date(2026, 11, 9, 12, 0);
+    const pool = createSnapshotFromCountdown('gemini', 'Gemini', 50, 2, 4, 70, now);
+    const timeline = computePoolTimeline(pool, DEFAULT_CONFIG, now);
+    assert.ok(timeline);
+    const remaining = renderPoolCard('gemini', pool, timeline, 'remaining', 'cached');
+    const used = renderPoolCard('gemini', pool, timeline, 'used', 'cached');
+    const labels = (html: string) => [...html.matchAll(/class="week-day-label[^"]*"[^>]*>([^<]+)<\/span>/g)].map((match) => match[1]);
+    assert.deepEqual(labels(remaining), ['Fri', 'Thu', 'Wed', 'Tue', 'Mon']);
+    assert.deepEqual(labels(used), ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
+    assert.match(remaining, new RegExp(`class="time-tick today" style="left: ${100 - timeline.todayPositionPct}%;"`));
+    assert.match(used, new RegExp(`class="time-tick reset" style="left: ${timeline.resetPositionPct}%;"`));
+    assert.ok(remaining.indexOf('today-badge') > remaining.indexOf('week-bar-wrap'));
+    assert.ok(remaining.includes('<span class="tl-dot today"></span>Now</span>'));
+    assert.ok(remaining.includes('Reset Fri 16:00'));
+  });
+
+  it('limits weekly fill to the pre-reset interval in both display modes', () => {
+    const now = new Date(2026, 11, 10, 21, 33);
+    const pool = createSnapshotFromCountdown('claude', 'Claude & GPT', 50, 4, 0, 100, now);
+    pool.resetAt = new Date(2026, 11, 14, 17, 17).toISOString();
+    const timeline = computePoolTimeline(pool, { ...DEFAULT_CONFIG, workDays: [0, 1, 2, 3, 4, 5, 6] }, now);
+    assert.ok(timeline);
+    const clip = (html: string) => {
+      const match = html.match(/class="week-bar-fill claude" style="clip-path: inset\(0 ([\d.]+)% 0 ([\d.]+)%/);
+      assert.ok(match);
+      return { left: Number(match[2]), right: 100 - Number(match[1]) };
+    };
+    for (const left of [0, 50, 100]) {
+      const current = { ...pool, weeklyLeft: left };
+      const remaining = clip(renderPoolCard('claude', current, timeline, 'remaining', 'cached'));
+      const used = clip(renderPoolCard('claude', current, timeline, 'used', 'cached'));
+      assert.ok(Math.abs(remaining.left - (100 - timeline.resetPositionPct)) < 1e-8);
+      assert.ok(Math.abs((remaining.right - remaining.left) - timeline.resetPositionPct * left / 100) < 1e-8);
+      assert.ok(Math.abs(used.right - timeline.resetPositionPct) < 1e-8);
+      assert.ok(Math.abs((used.right - used.left) - timeline.resetPositionPct * left / 100) < 1e-8);
+    }
   });
 });
