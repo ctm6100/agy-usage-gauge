@@ -1,6 +1,19 @@
+<div align="center">
+
+<img src="assets/logo.png" alt="Antigravity Usage Gauge logo" width="96" />
+
 # Antigravity Usage Gauge (`agy-usage-gauge`)
 
-Track **Gemini** and **Claude & GPT** weekly quota pacing, working-day budgets, and 5-hour limits in a terminal or inside Antigravity. These are shared quota buckets, not individual models' token counts.
+Track **Gemini** and **Claude & GPT** weekly quota pacing, working-day budgets, and 5-hour limits in a terminal, inside Antigravity, or as an always-on-top floating widget. These are shared quota buckets, not individual models' token counts.
+
+![Antigravity Plugin](https://img.shields.io/badge/Antigravity-Plugin-8b7cf6?style=flat-square)
+![MCP App](https://img.shields.io/badge/MCP-App-60a5fa?style=flat-square)
+![Tauri v2](https://img.shields.io/badge/Tauri-v2-f97316?style=flat-square&logo=tauri&logoColor=white)
+![Node >= 22](https://img.shields.io/badge/Node-%3E%3D22-34d399?style=flat-square&logo=node.js&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6?style=flat-square&logo=typescript&logoColor=white)
+![macOS](https://img.shields.io/badge/macOS-Floating%20Overlay-1f2937?style=flat-square&logo=apple&logoColor=white)
+
+</div>
 
 ## Screenshots
 
