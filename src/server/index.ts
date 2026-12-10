@@ -17,6 +17,7 @@ import { formatQuotaSummary } from '../core/quota-summary.js';
 import { UsageStore } from '../core/store.js';
 import type { PoolId, PoolSnapshot } from '../core/types.js';
 import { startUsageOverlay } from './usage-overlay.js';
+import { toggleFloatingGauge } from './floating-launcher.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_URI = 'ui://usage-gauge/app.html';
@@ -235,6 +236,41 @@ async function main(): Promise<void> {
           },
         ],
         structuredContent: payload as unknown as Record<string, unknown>,
+      };
+    },
+  );
+
+  const repoRoot = path.resolve(__dirname, '../../..');
+
+  registerAppTool(
+    server,
+    'toggle_floating_gauge',
+    {
+      title: 'Toggle Floating Usage Gauge',
+      description: 'Open, close, toggle, or check status of the floating Tauri Usage Gauge widget.',
+      inputSchema: {
+        action: z.enum(['toggle', 'open', 'close', 'status']).optional(),
+      },
+      _meta: {
+        ui: {
+          visibility: ['app'],
+        },
+      },
+    },
+    async ({ action }) => {
+      const result = await toggleFloatingGauge({
+        dataDir,
+        repoRoot,
+        action,
+      });
+      return {
+        content: [
+          {
+            type: 'text',
+            text: result.message ?? (result.open ? 'Floating widget is open.' : 'Floating widget is closed.'),
+          },
+        ],
+        structuredContent: result as unknown as Record<string, unknown>,
       };
     },
   );

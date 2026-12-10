@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export USAGE_GAUGE_REPO_ROOT="${USAGE_GAUGE_REPO_ROOT:-$REPO_ROOT}"
+
+BIN_PATH=""
+if [[ -n "${USAGE_GAUGE_FLOATING_BIN:-}" && -x "${USAGE_GAUGE_FLOATING_BIN}" ]]; then
+  BIN_PATH="${USAGE_GAUGE_FLOATING_BIN}"
+else
+  for candidate in \
+    "$REPO_ROOT/floating/src-tauri/target/release/bundle/macos/Usage Gauge.app/Contents/MacOS/agy-usage-gauge-floating" \
+    "$REPO_ROOT/floating/src-tauri/target/release/agy-usage-gauge-floating" \
+    "$REPO_ROOT/floating/src-tauri/target/debug/agy-usage-gauge-floating"
+  do
+    if [[ -x "$candidate" ]]; then
+      BIN_PATH="$candidate"
+      break
+    fi
+  done
+fi
+
+if [[ -z "$BIN_PATH" ]]; then
+  echo 'Floating Tauri app is not built yet. Install Rust and run npm run build:floating.' >&2
+  exit 1
+fi
+
+exec "$BIN_PATH" "$@"

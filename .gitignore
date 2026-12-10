@@ -1,4 +1,8 @@
 node_modules/
 dist/
+floating/src-tauri/target/
+floating/dist/
+floating/src-tauri/gen/
 .DS_Store
 *.log
+*.pid

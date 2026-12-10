@@ -132,3 +132,67 @@ test('standalone discovers dedicated-only quota and retains it after a shared-on
   assert.ok(mixed.stdout.includes(`61% left (cached, captured ${previous})`));
   assert.deepEqual(requests, ['GetUserStatus', 'RetrieveUserQuotaSummary']);
 });
+
+test('standalone --json outputs structured payload and ignores flag-like --data_dir values', posix, async (t) => {
+  const { dir, env, run } = setup(t);
+  const dataDir = path.join(dir, 'json-data');
+  const reset = new Date(Date.now() + 3 * 86_400_000).toISOString();
+  env.AGY_TEST_OUTPUT = JSON.stringify(usageResponse(
+    { id: 'gemini-weekly', remaining_fraction: 0.72, reset_time: reset },
+    { id: 'gemini-5h', remaining_fraction: 0.85 },
+  ));
+
+  const live = await run([`--data_dir=${dataDir}`, '--json']);
+  assert.equal(live.stderr, '');
+  const livePayload = JSON.parse(live.stdout);
+  assert.equal(livePayload.source, 'partial');
+  assert.equal(livePayload.pools.gemini.weeklyLeft, 72);
+  assert.equal(livePayload.pools.gemini.fiveHourLeft, 85);
+  assert.ok(livePayload.config);
+
+  const unavailable = await run(['--data_dir', '--json'], {
+    USAGE_GAUGE_DATA_DIR: path.join(dir, 'fallback-data'),
+    AGY_TEST_MODE: 'invalid',
+  });
+  assert.equal(unavailable.stderr, '');
+  const emptyPayload = JSON.parse(unavailable.stdout);
+  assert.equal(emptyPayload.source, 'unavailable');
+  assert.equal(emptyPayload.pools.gemini.weeklyLeft, null);
+  assert.equal(fs.existsSync(path.join(process.cwd(), '--json')), false);
+  assert.equal(fs.existsSync(path.join(dir, '--json')), false);
+  assert.ok(fs.existsSync(path.join(dir, 'fallback-data', 'state.json')));
+});
+
+test('standalone --cached returns saved snapshot without live refresh and combines with --json', posix, async (t) => {
+  const { dir, run } = setup(t);
+  const dataDir = path.join(dir, 'cached-only');
+  const store = new UsageStore(dataDir);
+  const captured = new Date(Date.now() - 120_000);
+  const reset = new Date(Date.now() + 4 * 86_400_000).toISOString();
+  store.updatePools({
+    gemini: { weeklyLeft: 48, resetAt: reset, fiveHourLeft: 76, fiveHourResetAt: reset },
+    claude: { weeklyLeft: 62, resetAt: reset, fiveHourLeft: 91, fiveHourResetAt: reset },
+  }, captured);
+
+  const textRes = await run([`--data_dir=${dataDir}`, '--cached'], {
+    AGY_TEST_MODE: 'invalid',
+    ANTIGRAVITY_GEMINI_DIR: path.join(dir, 'no-daemon'),
+    ANTIGRAVITY_LS_ADDRESS: '',
+  });
+  assert.equal(textRes.stderr, '');
+  assert.ok(textRes.stdout.includes(`48% left (cached, captured ${captured.toISOString()})`));
+  assert.ok(textRes.stdout.includes(`62% left (cached, captured ${captured.toISOString()})`));
+
+  const jsonRes = await run([`--data_dir=${dataDir}`, '--cached', '--json'], {
+    AGY_TEST_MODE: 'invalid',
+    ANTIGRAVITY_GEMINI_DIR: path.join(dir, 'no-daemon'),
+    ANTIGRAVITY_LS_ADDRESS: '',
+  });
+  assert.equal(jsonRes.stderr, '');
+  const payload = JSON.parse(jsonRes.stdout);
+  assert.equal(payload.source, 'cached');
+  assert.equal(payload.pools.gemini.weeklyLeft, 48);
+  assert.equal(payload.pools.gemini.fiveHourLeft, 76);
+  assert.equal(payload.pools.claude.weeklyLeft, 62);
+  assert.equal(payload.pools.claude.fiveHourLeft, 91);
+});

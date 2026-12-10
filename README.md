@@ -10,7 +10,7 @@ npm run build:server
 ./bin/usage-gauge
 ```
 
-With Node.js on `PATH`, the command refreshes quota each time it runs and shows remaining percentages, reset times, and weekly pacing. It labels cached values with their capture time and marks missing buckets as unavailable. A quota whose reset has passed is shown as historical, without pacing. If no measured quota is available, it reports the failure on stderr and exits with status `1` instead of showing sample data. No MCP server or plugin installation is required. Without Bash, run `node dist/src/cli/usage-gauge.js` after building.
+With Node.js on `PATH`, the command refreshes quota each time it runs and shows remaining percentages, reset times, and weekly pacing. It labels cached values with their capture time and marks missing buckets as unavailable. A quota whose reset has passed is shown as historical, without pacing. If no measured quota is available, it reports the failure on stderr and exits with status `1` instead of showing sample data. Pass `--json` (`./bin/usage-gauge --json`) to print the structured gauge payload as JSON, and `--cached` (`./bin/usage-gauge --cached`) to read the saved snapshot without triggering a live refresh (combines with `--json`). No MCP server or plugin installation is required. Without Bash, run `node dist/src/cli/usage-gauge.js` after building.
 
 The terminal command, MCP server, and lifecycle hook use `--data_dir DIR` (or `--data_dir=DIR`), then `USAGE_GAUGE_DATA_DIR`, then `PLUGIN_DATA` if set, and otherwise `~/.gemini/antigravity/plugin_data/agy-usage-gauge`. If the installed plugin supplies a different directory, point the terminal at that same directory to share its settings and snapshots.
 
@@ -63,6 +63,21 @@ instance; account-specific history isolation is not yet supported.
 1. **Inline Chat Card**: Call `open_usage_gauge` in chat to render the interactive gauge inline.
 2. **Aux Pane**: Open **Usage Gauge** from the side/aux pane entrypoint.
 3. **Global Full-Page**: Open **Usage Gauge** from the global plugin entrypoint for full-screen pacing and configuration.
+4. **Floating Widget**: Native always-on-top Tauri pill/card overlay (see [Floating widget](#floating-widget)).
+
+## Floating widget
+
+The floating widget is an optional native Tauri v2 overlay that stays compact as a pill and expands into full pacing cards.
+
+```bash
+npm run build:floating
+./bin/usage-gauge-floating
+```
+
+- **Build**: `npm run build:floating` requires a Rust toolchain (`cargo`) and runs `build:server`, `build:floating:ui`, and `cargo build --release --manifest-path floating/src-tauri/Cargo.toml`.
+- **Terminal launch**: `./bin/usage-gauge-floating` forwards arguments such as `--data_dir=...` to the binary. Set `USAGE_GAUGE_FLOATING_BIN` to override binary discovery.
+- **Usage Gauge pane toggle**: Click the floating toggle button in the **Usage Gauge** pane to open or close the widget via the app-only MCP tool `toggle_floating_gauge`. The launcher tracks the running process in `<dataDir>/floating.pid`.
+- **Controls**: Toggle between `5h` and `7d` in the pill (persisted in local storage), switch between Antigravity-only and all-apps always-on-top mode, expand/collapse pacing cards, and auto-refresh every 60 seconds.
 
 ## Experimental model menu overlay
 

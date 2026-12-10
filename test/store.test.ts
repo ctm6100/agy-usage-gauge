@@ -83,4 +83,17 @@ describe('UsageStore', () => {
     assert.deepEqual(pools.claude.bucketCapturedAt, {});
     assert.equal(pools.gemini.weeklyLeft, 68);
   });
+
+  it('handles rapid back-to-back atomic writes without leaving temp files', () => {
+    const base = Date.now();
+    for (let i = 0; i < 10; i += 1) {
+      store.saveConfig({ reservePct: i });
+      store.updatePools({ gemini: { weeklyLeft: 90 - i } }, new Date(base + i * 1000));
+    }
+    const state = store.getState();
+    assert.equal(state.config.reservePct, 9);
+    assert.equal(state.pools.gemini.weeklyLeft, 81);
+    const leftoverTmp = fs.readdirSync(tmpDir).filter((name) => name.endsWith('.tmp'));
+    assert.deepEqual(leftoverTmp, []);
+  });
 });

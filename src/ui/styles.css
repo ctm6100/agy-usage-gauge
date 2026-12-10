@@ -68,6 +68,16 @@ body {
   gap: 6px;
 }
 
+.floating-notice {
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 10px;
+  margin-bottom: 8px;
+}
+
 .segmented-pill {
   display: inline-flex;
   background: var(--card);

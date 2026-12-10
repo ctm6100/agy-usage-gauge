@@ -6,6 +6,8 @@
   "scripts": {
     "build:server": "tsc",
     "build:ui": "node scripts/build-ui.mjs",
+    "build:floating:ui": "node floating/build-ui.mjs",
+    "build:floating": "npm run build:server && npm run build:floating:ui && cargo build --release --manifest-path floating/src-tauri/Cargo.toml",
     "build": "npm run build:server && npm run build:ui",
     "test": "tsc && node --test dist/test/*.test.js"
   },

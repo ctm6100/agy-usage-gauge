@@ -20,11 +20,14 @@ const DAY_PILLS = [
 
 const REFRESH_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`;
 const SETTINGS_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`;
+const FLOATING_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="11" y="10" width="8" height="7" rx="1"/></svg>`;
 
 let payload: StructuredGaugePayload | null = null;
 let drawerOpen = false;
 let isSaving = false;
 let isRefreshing = false;
+let floatingOpen = false;
+let floatingNotice: string | null = null;
 
 const root = document.getElementById('app') as HTMLElement;
 const app = new App({ name: 'agy-usage-gauge', version: '0.1.0' });
@@ -89,6 +92,7 @@ async function init() {
   }
 
   if (payload) void refreshUsageState(true);
+  void syncFloatingStatus('status');
 
   setInterval(() => {
     if (!isSaving && !drawerOpen) {
@@ -212,11 +216,15 @@ function render() {
         <button class="icon-btn${isRefreshing ? ' spinning' : ''}" id="refresh-toggle" type="button" title="Refresh Quota" aria-label="Refresh Quota">
           ${REFRESH_SVG}
         </button>
+        <button class="icon-btn${floatingOpen ? ' active' : ''}" id="floating-toggle" type="button" title="Toggle Floating Widget" aria-label="Toggle Floating Widget">
+          ${FLOATING_SVG}
+        </button>
         <button class="icon-btn${drawerOpen ? ' active' : ''}" id="settings-toggle" type="button" title="Update Snapshot &amp; Settings" aria-label="Update Snapshot &amp; Settings">
           ${SETTINGS_SVG}
         </button>
       </div>
     </div>
+    ${floatingNotice ? `<div class="floating-notice">${floatingNotice}</div>` : ''}
 
     <div class="cards-grid">
       ${renderPoolCard('gemini', payload.pools.gemini, timelines.gemini, colorMode, payload)}
@@ -231,6 +239,9 @@ function render() {
       <div class="controls-right">
         <button class="icon-btn${isRefreshing ? ' spinning' : ''}" id="refresh-toggle-bottom" type="button" title="Refresh Quota" aria-label="Refresh Quota">
           ${REFRESH_SVG}
+        </button>
+        <button class="icon-btn${floatingOpen ? ' active' : ''}" id="floating-toggle-bottom" type="button" title="Toggle Floating Widget" aria-label="Toggle Floating Widget">
+          ${FLOATING_SVG}
         </button>
         <button class="icon-btn${drawerOpen ? ' active' : ''}" id="settings-toggle-bottom" type="button" title="Update Snapshot &amp; Settings" aria-label="Update Snapshot &amp; Settings">
           ${SETTINGS_SVG}
@@ -279,6 +290,11 @@ function bindEvents() {
   };
   root.querySelector('#refresh-toggle')?.addEventListener('click', triggerRefresh);
   root.querySelector('#refresh-toggle-bottom')?.addEventListener('click', triggerRefresh);
+  const triggerFloating = () => {
+    void syncFloatingStatus('toggle');
+  };
+  root.querySelector('#floating-toggle')?.addEventListener('click', triggerFloating);
+  root.querySelector('#floating-toggle-bottom')?.addEventListener('click', triggerFloating);
   root.querySelector('#settings-toggle')?.addEventListener('click', toggleDrawer);
   root.querySelector('#settings-toggle-bottom')?.addEventListener('click', toggleDrawer);
   root.querySelector('#drawer-cancel')?.addEventListener('click', () => {
@@ -356,6 +372,27 @@ function bindEvents() {
       render();
     }
   });
+}
+
+async function syncFloatingStatus(action: 'status' | 'toggle' = 'status') {
+  try {
+    const res = await app.callServerTool({
+      name: 'toggle_floating_gauge',
+      arguments: { action },
+    });
+    const sc = res?.structuredContent as
+      | { open?: boolean; available?: boolean; message?: string }
+      | undefined;
+    if (sc) {
+      floatingOpen = Boolean(sc.open);
+      floatingNotice = sc.available === false
+        ? (sc.message ?? 'Floating Tauri app is not built yet. Install Rust and run npm run build:floating.')
+        : null;
+      if (payload) render();
+    }
+  } catch {
+    // Ignore when host does not support floating widget tool
+  }
 }
 
 void init();

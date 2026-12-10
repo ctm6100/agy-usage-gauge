@@ -5,10 +5,18 @@ import { formatQuotaSummary } from '../core/quota-summary.js';
 import { UsageStore } from '../core/store.js';
 
 async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  const jsonOutput = argv.includes('--json');
+  const cachedOnly = argv.includes('--cached');
   const source = resolveQuotaSource();
-  const dataDir = resolveDataDir(process.argv.slice(2));
+  const dataDir = resolveDataDir(argv);
   const provider = new HybridLiveProvider(new UsageStore(dataDir), { source });
-  const summary = formatQuotaSummary(await provider.refreshFromLive());
+  const payload = cachedOnly ? provider.getCachedPayload() : await provider.refreshFromLive();
+  if (jsonOutput) {
+    process.stdout.write(`${JSON.stringify(payload)}\n`);
+    return;
+  }
+  const summary = formatQuotaSummary(payload);
   if (!summary.hasMeasurements) {
     process.stderr.write('Quota unavailable: no live data or measured snapshot. Check agy sign-in or the language-server environment.\n');
     process.exitCode = 1;
