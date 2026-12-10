@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PLUGIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+find_node() {
+  if command -v node >/dev/null 2>&1; then
+    command -v node
+    return 0
+  fi
+
+  local nvm_node
+  nvm_node="$(ls -1d "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -V | tail -n 1 || true)"
+  if [[ -n "$nvm_node" && -x "$nvm_node" ]]; then
+    echo "$nvm_node"
+    return 0
+  fi
+
+  for candidate in /opt/homebrew/bin/node /usr/local/bin/node; do
+    if [[ -x "$candidate" ]]; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+
+  return 1
+}
+
+NODE_BIN="$(find_node || true)"
+if [[ -z "$NODE_BIN" ]]; then
+  echo "Error: node binary not found in PATH, ~/.nvm, /opt/homebrew/bin, or /usr/local/bin." >&2
+  exit 1
+fi
+
+exec "$NODE_BIN" "$PLUGIN_DIR/dist/src/server/index.js" "$@"

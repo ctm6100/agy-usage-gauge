@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "agy-usage-gauge": {
+      "command": "bash",
+      "args": [
+        "${PLUGIN_ROOT}/bin/usage-gauge-server",
+        "--data_dir=${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

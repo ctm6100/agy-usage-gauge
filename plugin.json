@@ -1,0 +1,12 @@
+{
+  "name": "agy-usage-gauge",
+  "displayName": "Usage Gauge",
+  "version": "1.0.0",
+  "description": "Track Gemini and Claude & GPT weekly quota pacing, working-day budgets, and 5-hour limits.",
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "Open the Usage Gauge",
+    "Update my usage from this View Usage screenshot",
+    "How much quota can I safely use today?"
+  ]
+}
