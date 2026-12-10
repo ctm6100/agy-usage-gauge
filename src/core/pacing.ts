@@ -57,12 +57,13 @@ export function computePoolTimeline(
   config: UsageConfig,
   now: Date = new Date(),
 ): PoolTimeline {
-  const resetDate = new Date(pool.resetAt);
-  const msLeft = Math.max(0, resetDate.getTime() - now.getTime());
+  const resetDate = pool.resetAt ? new Date(pool.resetAt) : undefined;
+  const resetKnown = resetDate !== undefined && Number.isFinite(resetDate.getTime());
+  const msLeft = resetKnown ? Math.max(0, resetDate.getTime() - now.getTime()) : 0;
   const totalHoursLeft = Math.floor(msLeft / (1000 * 60 * 60));
   const resetDaysLeft = Math.floor(totalHoursLeft / 24);
   const resetHoursLeft = totalHoursLeft % 24;
-  const resetText = formatDayTime(resetDate);
+  const resetText = resetKnown ? formatDayTime(resetDate) : '';
 
   let fiveHourResetText = '';
   if (pool.fiveHourResetAt) {
@@ -71,18 +72,21 @@ export function computePoolTimeline(
   }
 
   const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const resetMidnight = new Date(resetDate.getFullYear(), resetDate.getMonth(), resetDate.getDate());
-  const resetDayOffset = Math.round((resetMidnight.getTime() - todayMidnight.getTime()) / 86_400_000);
+  const resetMidnight = resetKnown
+    ? new Date(resetDate.getFullYear(), resetDate.getMonth(), resetDate.getDate())
+    : undefined;
+  const resetDayOffset = resetMidnight
+    ? Math.round((resetMidnight.getTime() - todayMidnight.getTime()) / 86_400_000) : -1;
 
   const cycleStartOffset = resetDayOffset - 6;
   const cycleStartDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + cycleStartOffset);
-  const cycleRange = `${formatShortDate(cycleStartDate)} - ${formatShortDate(resetDate)}`;
+  const cycleRange = resetKnown ? `${formatShortDate(cycleStartDate)} - ${formatShortDate(resetDate)}` : '';
 
   const workDaySet = new Set(config.workDays);
   const holidaySet = new Set(config.holidays);
 
   const activeDays: DaySegment[] = [];
-  for (let offset = cycleStartOffset; offset <= resetDayOffset; offset++) {
+  for (let offset = cycleStartOffset; resetKnown && offset <= resetDayOffset; offset++) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
     const dateStr = formatLocalDate(d);
     const dow = d.getDay();

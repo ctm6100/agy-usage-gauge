@@ -1,3 +1,5 @@
+import type { QuotaWindow } from './quota-buckets.js';
+
 export type PoolId = 'gemini' | 'claude';
 
 export type ColorMode = 'remaining' | 'used';
@@ -25,13 +27,15 @@ export interface PoolSnapshot {
   /** Weekly quota remaining (0..100). */
   weeklyLeft: number;
   /** ISO timestamp when weekly quota resets. */
-  resetAt: string;
+  resetAt?: string;
   /** 5-hour quota remaining (0..100). */
   fiveHourLeft: number;
   /** Optional ISO timestamp when 5-hour quota resets. */
   fiveHourResetAt?: string;
   /** ISO timestamp when this snapshot was captured. */
   capturedAt: string;
+  /** Capture times for measured buckets; absent entries are not measurements. */
+  bucketCapturedAt?: Partial<Record<QuotaWindow, string>>;
 }
 
 export interface UsageState {
@@ -77,10 +81,10 @@ export interface PoolTimeline {
 
 export interface HistoryEntry {
   timestamp: string;
-  geminiWeeklyLeft: number;
-  claudeWeeklyLeft: number;
-  geminiFiveHourLeft: number;
-  claudeFiveHourLeft: number;
+  geminiWeeklyLeft?: number;
+  claudeWeeklyLeft?: number;
+  geminiFiveHourLeft?: number;
+  claudeFiveHourLeft?: number;
 }
 
 export interface StructuredGaugePayload {
@@ -88,6 +92,7 @@ export interface StructuredGaugePayload {
   config: UsageConfig;
   timelines: Record<PoolId, PoolTimeline>;
   history: HistoryEntry[];
-  source?: 'live' | 'cached';
+  source?: 'live' | 'partial' | 'cached';
   lastSyncedAt?: string;
+  freshBuckets?: Partial<Record<PoolId, QuotaWindow[]>>;
 }

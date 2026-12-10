@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PLUGIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ENTRYPOINT="$PLUGIN_DIR/dist/src/cli/usage-gauge.js"
+
+if [[ ! -f "$ENTRYPOINT" ]]; then
+  echo 'Usage Gauge has not been built. Run npm install and npm run build:server.' >&2
+  exit 1
+fi
+
+if ! command -v node >/dev/null 2>&1; then
+  echo 'Node.js was not found on PATH.' >&2
+  exit 1
+fi
+
+exec node "$ENTRYPOINT" "$@"

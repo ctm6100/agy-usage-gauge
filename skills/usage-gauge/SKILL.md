@@ -1,25 +1,23 @@
 ---
 name: usage-gauge
-description: Update and inspect Gemini and Claude & GPT weekly quota pacing, working-day budgets, and 5-hour limits from View Usage screenshots or user questions.
+description: Check shared Gemini and Claude & GPT quota, reset times, and working-day pacing from the terminal or the optional Antigravity MCP gauge.
 ---
 
 # Usage Gauge
 
 Use this skill when the user pastes a **View Usage** screenshot or asks about their remaining quota, working-day budget, or pacing.
 
-## Workflow
+## Live quota
 
-1. **Sync live quota from terminal (when asked to sync/refresh in chat)**:
-   - Antigravity exposes `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN` in agent terminal shells (though not inside plugin MCP subprocesses).
-   - Run `curl -sS -X POST "http://${ANTIGRAVITY_LS_ADDRESS}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary" -H "Content-Type: application/json" -H "x-codeium-csrf-token: ${ANTIGRAVITY_CSRF_TOKEN}" -d '{}'` to read `gemini-weekly`, `gemini-5h`, `3p-weekly`, and `3p-5h`, then call `update_usage_snapshot` with those values.
-2. **Or extract values from a View Usage screenshot**:
-   - For **Gemini** and **Claude & GPT**, extract:
-     - `weeklyLeft`: weekly `% left` (0–100)
-     - `resetDays`: days until weekly reset (>= 0)
-     - `resetHours`: hours until weekly reset (>= 0)
-     - `fiveHourLeft`: 5-hour `% left` (0–100)
-   - Call `update_usage_snapshot` with the extracted `gemini` and/or `claude` objects.
-3. **Or open the gauge**:
-   - If the user just wants to view or configure their gauge, call `open_usage_gauge`.
-4. **Respond concisely**:
-   - Summarize weekly `% left`, reset countdown, safe-per-workday budget, and whether each pool is ahead or behind pace.
+Run `./bin/usage-gauge` from the project root. First-time setup: `npm install` and `npm run build:server`. A running MCP server or installed plugin is not required.
+
+Use `--data_dir DIR` (or `USAGE_GAUGE_DATA_DIR`) to share snapshots and pacing settings with the MCP server. When using the installed plugin, point the terminal command at the plugin's data directory.
+
+`USAGE_GAUGE_QUOTA_SOURCE=auto` (the default) tries the signed-in `agy` CLI first, then the Antigravity language server if no CLI bucket is usable, then a saved snapshot. `cli` and `language-server` try only their named live source before using the cache. The CLI must be on `PATH` or at `~/.local/bin/agy` on Unix. The language server requires `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`; don't print them. Partial refreshes keep previously captured buckets and label them cached with their capture time. Missing values are unavailable; if nothing was measured, the command reports an error on stderr and exits `1`.
+
+Summarize each pool's weekly and 5-hour percentages, resets, and safe-per-workday pace when available. Preserve the live/cached distinction. These percentages describe shared model-group quotas, not individual models' token usage.
+
+## Optional MCP gauge
+
+- Call `open_usage_gauge` to show or configure the interactive gauge.
+- From a **View Usage** screenshot, extract `weeklyLeft`, `resetDays`, `resetHours`, and `fiveHourLeft` and call `update_usage_snapshot` with the measured `gemini` and/or `claude` values. Do not infer missing values.

@@ -139,10 +139,22 @@ function formatHour(h: number): string {
   return `${String(h).padStart(2, '0')}:00`;
 }
 
-function renderPoolCard(id: PoolId, timeline: PoolTimeline, colorMode: ColorMode): string {
+function renderPoolCard(id: PoolId, { timelines, config, freshBuckets, now }: StructuredGaugePayload): string {
+  const timeline = timelines[id];
+  const colorMode = config.colorMode;
   const isUsed = colorMode === 'used';
   const icon = id === 'gemini' ? GEMINI_ICON : CLAUDE_ICON;
   const displayName = id === 'gemini' ? 'Gemini' : 'Claude & GPT';
+  const captures = timeline.pool.bucketCapturedAt;
+  const hasWeekly = !captures || Boolean(captures.weekly);
+  const hasFiveHour = !captures || Boolean(captures.fiveHour);
+  const weeklyExpired = Date.parse(timeline.pool.resetAt ?? '') <= Date.parse(now);
+  const fiveHourExpired = Date.parse(timeline.pool.fiveHourResetAt ?? '') <= Date.parse(now);
+  const showPacing = hasWeekly && Boolean(timeline.resetText) && !weeklyExpired;
+  const weeklyStatus = captures?.weekly && (!freshBuckets?.[id]?.includes('weekly') || weeklyExpired)
+    ? ' · cached' : '';
+  const fiveHourStatus = captures?.fiveHour && (!freshBuckets?.[id]?.includes('fiveHour') || fiveHourExpired)
+    ? ' · cached' : '';
 
   const weeklyLeft = Math.max(0, Math.min(100, Math.round(timeline.pool.weeklyLeft)));
   const weeklyPct = isUsed ? 100 - weeklyLeft : weeklyLeft;
@@ -195,62 +207,65 @@ function renderPoolCard(id: PoolId, timeline: PoolTimeline, colorMode: ColorMode
             <div class="five-hour-row">
               <span class="five-hour-label">5h</span>
               <div class="five-hour-track">
-                ${fiveHourBarsHtml}
+                ${hasFiveHour ? fiveHourBarsHtml : ''}
               </div>
-              <span class="five-hour-pct">${fiveHourPct}%</span>
+              <span class="five-hour-pct">${hasFiveHour ? `${fiveHourPct}%${fiveHourStatus}` : 'unavailable'}</span>
             </div>
           </div>
         </div>
         <div class="pool-weekly-stat">
-          <span class="weekly-pct-num">${weeklyPct}%</span>
-          <span class="weekly-pct-unit">${isUsed ? 'used' : 'left'}</span>
+          <span class="weekly-pct-num">${hasWeekly ? `${weeklyPct}%` : '—'}</span>
+          <span class="weekly-pct-unit">${hasWeekly ? `${isUsed ? 'used' : 'left'}${weeklyStatus}` : 'unavailable'}</span>
         </div>
       </div>
 
       <div class="weekly-inner-card">
         <div class="weekly-top-row">
-          <span class="weekly-cycle-text">Weekly · ${timeline.segmentCount}d (${timeline.cycleRange})</span>
-          <span class="today-badge ${deltaClass}">Today ${deltaSign}${deltaRounded}%</span>
+          <span class="weekly-cycle-text">Weekly${showPacing ? ` · ${timeline.segmentCount}d (${timeline.cycleRange})` : ''}</span>
+          ${showPacing ? `<span class="today-badge ${deltaClass}">Today ${deltaSign}${deltaRounded}%</span>` : ''}
         </div>
 
         <div class="week-bar-wrap">
           <div class="week-bar-track">
-            ${weeklyBarsHtml}
+            ${hasWeekly ? weeklyBarsHtml : ''}
           </div>
-          <div class="week-bar-dividers">${dividersHtml}</div>
-          <div class="pace-tick" style="left: ${pacePct}%;" title="Expected pace: ${Math.round(pacePct)}%"></div>
+          ${showPacing ? `<div class="week-bar-dividers">${dividersHtml}</div>
+          <div class="pace-tick" style="left: ${pacePct}%;" title="Expected pace: ${Math.round(pacePct)}%"></div>` : ''}
         </div>
 
-        <div class="week-days-row">${dayLabelsHtml}</div>
+        ${showPacing ? `<div class="week-days-row">${dayLabelsHtml}</div>` : ''}
 
-        <div class="weekly-reset-text">Resets in ${timeline.resetDaysLeft}d ${timeline.resetHoursLeft}h · ${timeline.resetText}</div>
+        <div class="weekly-reset-text">${showPacing
+          ? `Resets in ${timeline.resetDaysLeft}d ${timeline.resetHoursLeft}h · ${timeline.resetText}`
+          : weeklyExpired && hasWeekly ? 'Reset passed · pacing unavailable' : 'Pacing unavailable'}</div>
       </div>
     </article>
   `;
 }
 
 function renderDrawer(p: StructuredGaugePayload): string {
-  const g = p.timelines.gemini;
-  const c = p.timelines.claude;
   const cfg = p.config;
+  const snapshotFields = (prefix: string, timeline: PoolTimeline) => {
+    const captures = timeline.pool.bucketCapturedAt;
+    const weekly = !captures || captures.weekly;
+    const fiveHour = !captures || captures.fiveHour;
+    const hasReset = weekly && timeline.resetText;
+    return `
+      <div class="drawer-grid">
+        <div class="field"><label>Weekly Left %</label><input id="${prefix}-weekly" type="number" min="0" max="100" step="any" value="${weekly ? timeline.pool.weeklyLeft : ''}" /></div>
+        <div class="field"><label>Reset Days</label><input id="${prefix}-rdays" type="number" min="0" max="7" value="${hasReset ? timeline.resetDaysLeft : ''}" /></div>
+        <div class="field"><label>Reset Hours</label><input id="${prefix}-rhours" type="number" min="0" max="23" value="${hasReset ? timeline.resetHoursLeft : ''}" /></div>
+        <div class="field"><label>5h Left %</label><input id="${prefix}-5h" type="number" min="0" max="100" step="any" value="${fiveHour ? timeline.pool.fiveHourLeft : ''}" /></div>
+      </div>`;
+  };
 
   return `
     <section class="drawer${drawerOpen ? ' open' : ''}" id="settings-drawer">
       <div class="drawer-section-title">Quick Update · Gemini</div>
-      <div class="drawer-grid">
-        <div class="field"><label>Weekly Left %</label><input id="g-weekly" type="number" min="0" max="100" value="${Math.round(g.pool.weeklyLeft)}" /></div>
-        <div class="field"><label>Reset Days</label><input id="g-rdays" type="number" min="0" max="7" value="${g.resetDaysLeft}" /></div>
-        <div class="field"><label>Reset Hours</label><input id="g-rhours" type="number" min="0" max="23" value="${g.resetHoursLeft}" /></div>
-        <div class="field"><label>5h Left %</label><input id="g-5h" type="number" min="0" max="100" value="${Math.round(g.pool.fiveHourLeft)}" /></div>
-      </div>
+      ${snapshotFields('g', p.timelines.gemini)}
 
       <div class="drawer-section-title">Quick Update · Claude &amp; GPT</div>
-      <div class="drawer-grid">
-        <div class="field"><label>Weekly Left %</label><input id="c-weekly" type="number" min="0" max="100" value="${Math.round(c.pool.weeklyLeft)}" /></div>
-        <div class="field"><label>Reset Days</label><input id="c-rdays" type="number" min="0" max="7" value="${c.resetDaysLeft}" /></div>
-        <div class="field"><label>Reset Hours</label><input id="c-rhours" type="number" min="0" max="23" value="${c.resetHoursLeft}" /></div>
-        <div class="field"><label>5h Left %</label><input id="c-5h" type="number" min="0" max="100" value="${Math.round(c.pool.fiveHourLeft)}" /></div>
-      </div>
+      ${snapshotFields('c', p.timelines.claude)}
 
       <div class="drawer-section-title">Schedule &amp; Reserve</div>
       <div class="drawer-grid">
@@ -274,7 +289,7 @@ function render() {
     return;
   }
 
-  const { config, timelines } = payload;
+  const { config } = payload;
   const colorMode = config.colorMode;
 
   const workDayPillsHtml = DAY_PILLS.map((d) => {
@@ -307,8 +322,8 @@ function render() {
     </div>
 
     <div class="cards-grid">
-      ${renderPoolCard('gemini', timelines.gemini, colorMode)}
-      ${renderPoolCard('claude', timelines.claude, colorMode)}
+      ${renderPoolCard('gemini', payload)}
+      ${renderPoolCard('claude', payload)}
     </div>
 
     ${renderDrawer(payload)}
@@ -386,15 +401,25 @@ function bindEvents() {
       return el ? el.value : '';
     };
 
-    const gWeekly = num('g-weekly', payload.timelines.gemini.pool.weeklyLeft);
-    const gDays = num('g-rdays', payload.timelines.gemini.resetDaysLeft);
-    const gHours = num('g-rhours', payload.timelines.gemini.resetHoursLeft);
-    const g5h = num('g-5h', payload.timelines.gemini.pool.fiveHourLeft);
-
-    const cWeekly = num('c-weekly', payload.timelines.claude.pool.weeklyLeft);
-    const cDays = num('c-rdays', payload.timelines.claude.resetDaysLeft);
-    const cHours = num('c-rhours', payload.timelines.claude.resetHoursLeft);
-    const c5h = num('c-5h', payload.timelines.claude.pool.fiveHourLeft);
+    const snapshotArgs: Partial<Record<PoolId, Record<string, number>>> = {};
+    for (const [pool, prefix] of [['gemini', 'g'], ['claude', 'c']] as const) {
+      const fields = [
+        ['weeklyLeft', 'weekly'], ['resetDays', 'rdays'],
+        ['resetHours', 'rhours'], ['fiveHourLeft', '5h'],
+      ].map(([key, suffix]) => ({
+        key,
+        el: root.querySelector<HTMLInputElement>(`#${prefix}-${suffix}`),
+      }));
+      if (!fields.some(({ el }) => el && el.value !== el.defaultValue)) continue;
+      const values: Record<string, number> = {};
+      for (const { key, el } of fields) {
+        if (!el) return;
+        el.required = true;
+        if (!el.reportValidity()) return;
+        values[key] = el.valueAsNumber;
+      }
+      snapshotArgs[pool] = values;
+    }
 
     const workStartHour = num('cfg-start', payload.config.workStartHour);
     const workEndHour = num('cfg-end', payload.config.workEndHour);
@@ -408,23 +433,9 @@ function bindEvents() {
     render();
 
     try {
-      await app.callServerTool({
-        name: 'update_usage_snapshot',
-        arguments: {
-          gemini: {
-            weeklyLeft: gWeekly,
-            resetDays: gDays,
-            resetHours: gHours,
-            fiveHourLeft: g5h,
-          },
-          claude: {
-            weeklyLeft: cWeekly,
-            resetDays: cDays,
-            resetHours: cHours,
-            fiveHourLeft: c5h,
-          },
-        },
-      });
+      if (Object.keys(snapshotArgs).length) {
+        await app.callServerTool({ name: 'update_usage_snapshot', arguments: snapshotArgs });
+      }
 
       const res = await app.callServerTool({
         name: 'save_config',

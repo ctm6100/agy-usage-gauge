@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { promisify } from 'node:util';
 
 interface JsonRpcResponse {
   jsonrpc: '2.0';
@@ -23,6 +24,9 @@ class StdioMcpClient {
       env: {
         ...process.env,
         USAGE_GAUGE_APP_HTML: appHtmlPath,
+        USAGE_GAUGE_QUOTA_SOURCE: 'language-server',
+        ANTIGRAVITY_LS_ADDRESS: '',
+        ANTIGRAVITY_CSRF_TOKEN: '',
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -150,6 +154,7 @@ describe('agy-usage-gauge MCP server', () => {
       arguments: {},
     });
     assert.ok(openRes.result?.structuredContent, 'open_usage_gauge should return structuredContent');
+    assert.match(JSON.stringify(openRes.result?.content), /Weekly: unavailable/);
 
     const updateRes = await client.request('tools/call', {
       name: 'update_usage_snapshot',
@@ -162,6 +167,7 @@ describe('agy-usage-gauge MCP server', () => {
     };
     assert.equal(updateSc.timelines.gemini.pool.weeklyLeft, 72);
     assert.equal(updateSc.timelines.gemini.pool.fiveHourLeft, 95);
+    assert.match(JSON.stringify(updateRes.result?.content), /72% left \(cached, captured/);
 
     await client.request('tools/call', {
       name: 'save_config',
@@ -180,5 +186,16 @@ describe('agy-usage-gauge MCP server', () => {
     };
     assert.equal(stateSc.config.reservePct, 15);
     assert.equal(stateSc.config.colorMode, 'used');
+  });
+
+  it('rejects an invalid quota source on stderr without emitting protocol output', async () => {
+    const serverPath = path.resolve(process.cwd(), 'dist/src/server/index.js');
+    await assert.rejects(promisify(execFile)(process.execPath, [serverPath, `--data_dir=${dataDir}`], {
+      env: { ...process.env, USAGE_GAUGE_QUOTA_SOURCE: 'private-value' },
+    }), {
+      code: 1,
+      stdout: '',
+      stderr: /Invalid USAGE_GAUGE_QUOTA_SOURCE: set it to auto, cli, or language-server\./,
+    });
   });
 });

@@ -10,7 +10,7 @@ import type {
 
 export interface UsageProvider {
   getState(): UsageState;
-  updateSnapshot(patch: Partial<Record<PoolId, Partial<PoolSnapshot>>>): UsageState;
+  updateSnapshot(patch: Partial<Record<PoolId, Partial<PoolSnapshot>>>, now?: Date): UsageState;
   saveConfig(patch: Partial<UsageConfig>): UsageConfig;
   getPayload(now?: Date): StructuredGaugePayload;
 }
@@ -22,8 +22,8 @@ export class LocalSnapshotProvider implements UsageProvider {
     return this.store.getState();
   }
 
-  updateSnapshot(patch: Partial<Record<PoolId, Partial<PoolSnapshot>>>): UsageState {
-    return this.store.updatePools(patch);
+  updateSnapshot(patch: Partial<Record<PoolId, Partial<PoolSnapshot>>>, now?: Date): UsageState {
+    return this.store.updatePools(patch, now);
   }
 
   saveConfig(patch: Partial<UsageConfig>): UsageConfig {

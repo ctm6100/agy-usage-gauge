@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createSnapshotFromCountdown } from './pacing.js';
-import type { HistoryEntry, PoolId, PoolSnapshot, UsageConfig, UsageState } from './types.js';
+import {
+  BUCKET_FIELDS, isoTimestamp, POOL_IDS, QUOTA_WINDOWS, quotaPercent,
+  type QuotaPatch,
+} from './quota-buckets.js';
+import type { HistoryEntry, PoolSnapshot, UsageConfig, UsageState } from './types.js';
 
 const MAX_HISTORY_ENTRIES = 200;
 
@@ -19,10 +23,26 @@ export function createDefaultState(now: Date = new Date()): UsageState {
   return {
     config: { ...DEFAULT_CONFIG, workDays: [...DEFAULT_CONFIG.workDays], holidays: [] },
     pools: {
-      gemini: createSnapshotFromCountdown('gemini', 'Gemini', 54, 3, 1, 100, now),
-      claude: createSnapshotFromCountdown('claude', 'Claude & GPT', 42, 4, 4, 100, now),
+      gemini: { ...createSnapshotFromCountdown('gemini', 'Gemini', 54, 3, 1, 100, now), bucketCapturedAt: {} },
+      claude: { ...createSnapshotFromCountdown('claude', 'Claude & GPT', 42, 4, 4, 100, now), bucketCapturedAt: {} },
     },
   };
+}
+
+function withBucketCaptures(pool: PoolSnapshot, sample: PoolSnapshot): PoolSnapshot {
+  const bucketCapturedAt: NonNullable<PoolSnapshot['bucketCapturedAt']> = {};
+  for (const window of QUOTA_WINDOWS) {
+    const { remaining, reset } = BUCKET_FIELDS[window];
+    if (!quotaPercent(pool[remaining])) continue;
+    let capturedAt = isoTimestamp(pool.bucketCapturedAt?.[window]);
+    if (!pool.bucketCapturedAt &&
+      (pool[remaining] !== sample[remaining] || (window === 'fiveHour' && isoTimestamp(pool[reset])))) {
+      // Legacy state had a pool-wide clock and no way to distinguish unchanged samples.
+      capturedAt = isoTimestamp(pool.capturedAt);
+    }
+    if (capturedAt) bucketCapturedAt[window] = capturedAt;
+  }
+  return { ...pool, bucketCapturedAt };
 }
 
 export function sanitizeConfig(
@@ -140,37 +160,53 @@ export class UsageStore {
       atomicWriteJson(this.statePath, defaults);
       return defaults;
     }
+    const samples = createDefaultState().pools;
     return {
       config,
-      pools: saved.pools,
+      pools: {
+        gemini: withBucketCaptures(saved.pools.gemini, samples.gemini),
+        claude: withBucketCaptures(saved.pools.claude, samples.claude),
+      },
     };
   }
 
   updatePools(
-    updates: Partial<Record<PoolId, Partial<PoolSnapshot>>>,
+    updates: QuotaPatch,
     now: Date = new Date(),
   ): UsageState {
     const state = this.getState();
-    for (const id of ['gemini', 'claude'] as const) {
+    const historyEntry: HistoryEntry = { timestamp: now.toISOString() };
+    const historyFields = {
+      gemini: { weekly: 'geminiWeeklyLeft', fiveHour: 'geminiFiveHourLeft' },
+      claude: { weekly: 'claudeWeeklyLeft', fiveHour: 'claudeFiveHourLeft' },
+    } as const;
+    let updated = false;
+    for (const id of POOL_IDS) {
       const patch = updates[id];
       if (!patch) continue;
-      state.pools[id] = {
-        ...state.pools[id],
-        ...patch,
-        id,
-        capturedAt: patch.capturedAt ?? now.toISOString(),
-      };
+      const pool = state.pools[id];
+      const capturedAt = isoTimestamp(patch.capturedAt) ?? now.toISOString();
+      const bucketCapturedAt = (pool.bucketCapturedAt ??= {});
+      for (const window of QUOTA_WINDOWS) {
+        const { remaining, reset } = BUCKET_FIELDS[window];
+        const value = patch[remaining];
+        if (!quotaPercent(value)) continue;
+        pool[remaining] = value;
+        const resetAt = isoTimestamp(patch[reset]);
+        if (resetAt) pool[reset] = resetAt;
+        else delete pool[reset];
+        bucketCapturedAt[window] = capturedAt;
+        pool.capturedAt = capturedAt;
+        if (patch.name) pool.name = patch.name;
+        historyEntry[historyFields[id][window]] = value;
+        updated = true;
+      }
     }
+    if (!updated) return state;
     atomicWriteJson(this.statePath, state);
 
     const history = this.getHistory();
-    history.push({
-      timestamp: now.toISOString(),
-      geminiWeeklyLeft: state.pools.gemini.weeklyLeft,
-      claudeWeeklyLeft: state.pools.claude.weeklyLeft,
-      geminiFiveHourLeft: state.pools.gemini.fiveHourLeft,
-      claudeFiveHourLeft: state.pools.claude.fiveHourLeft,
-    });
+    history.push(historyEntry);
     const trimmed =
       history.length > MAX_HISTORY_ENTRIES
         ? history.slice(history.length - MAX_HISTORY_ENTRIES)
