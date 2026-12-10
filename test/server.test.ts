@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -11,6 +11,7 @@ import { after, before, describe, it } from 'node:test';
 import { CdpSession, parseDebugPort, isSupportedTarget } from '../src/server/usage-overlay.js';
 import { computeStructuredPayload, createSnapshotFromCountdown } from '../src/core/pacing.js';
 import { DEFAULT_CONFIG } from '../src/core/store.js';
+import { promisify } from 'node:util';
 
 interface JsonRpcResponse {
   jsonrpc: '2.0';
@@ -30,6 +31,10 @@ class StdioMcpClient {
       env: {
         ...process.env,
         USAGE_GAUGE_APP_HTML: appHtmlPath,
+        USAGE_GAUGE_QUOTA_SOURCE: 'language-server',
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+        ANTIGRAVITY_CSRF_TOKEN: '',
+        USAGE_GAUGE_VIEW_USAGE_OVERLAY: '0',
         ...overrides,
       },
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -209,7 +214,7 @@ describe('agy-usage-gauge MCP server', () => {
           claude: createSnapshotFromCountdown('claude', 'Claude & GPT', 42, 4, 0, 100, now),
         },
       }, [], now);
-      overlay.update({ ...payload, source: 'live', poolSources: { gemini: 'live', claude: 'live' } });
+      overlay.update({ ...payload, source: 'partial', freshBuckets: { gemini: ['weekly'] } });
       const opener = new FakeElement();
       opener.textContent = 'View Usage';
       listeners.get('click')?.({ composedPath: () => [opener] });
@@ -220,8 +225,9 @@ describe('agy-usage-gauge MCP server', () => {
       assert.ok(content.innerHTML.includes('67%'));
       assert.ok(content.innerHTML.includes('Cached'));
       assert.ok(content.innerHTML.includes('Claude & GPT'));
-      overlay.update({ ...payload, source: 'live', poolSources: { gemini: 'live', claude: 'live' } });
+      overlay.update({ ...payload, source: 'partial', freshBuckets: { gemini: ['weekly'] } });
       assert.ok(content.innerHTML.includes('Live'));
+      assert.match(content.innerHTML, /52% · Cached/);
       assert.ok(content.innerHTML.includes('<span class="tl-dot today"></span>Now</span>'));
       assert.ok(content.innerHTML.includes('title="Now 12:00"'));
       const before = content.innerHTML.match(/class="time-tick today" style="left: ([\d.]+)%/);
@@ -303,7 +309,7 @@ describe('agy-usage-gauge MCP server', () => {
         { bucketId: 'gemini-weekly', remainingFraction: 0.6, resetTime: '2027-01-01T00:00:00Z' },
       ] }] }));
       const refreshed = await live;
-      assert.equal((refreshed.result?.structuredContent as { source: string }).source, 'live');
+      assert.equal((refreshed.result?.structuredContent as { source: string }).source, 'partial');
 
       const receivedAgain = new Promise<void>((resolve) => { receivedRequest = resolve; });
       const secondRefresh = uiClient.request('tools/call', { name: 'get_usage_state', arguments: {} });
@@ -345,7 +351,7 @@ describe('agy-usage-gauge MCP server', () => {
     const byName = new Map(tools.map((t) => [t.name, t]));
     assert.deepEqual(
       [...byName.keys()].sort(),
-      ['get_usage_state', 'open_usage_gauge', 'save_config'],
+      ['get_usage_state', 'open_usage_gauge', 'save_config', 'update_usage_snapshot'],
     );
 
     const openTool = byName.get('open_usage_gauge')!;
@@ -382,6 +388,20 @@ describe('agy-usage-gauge MCP server', () => {
       arguments: {},
     });
     assert.ok(openRes.result?.structuredContent, 'open_usage_gauge should return structuredContent');
+    assert.match(JSON.stringify(openRes.result?.content), /Weekly: unavailable/);
+
+    const updateRes = await client.request('tools/call', {
+      name: 'update_usage_snapshot',
+      arguments: {
+        gemini: { weeklyLeft: 72, resetDays: 2, resetHours: 5, fiveHourLeft: 95 },
+      },
+    });
+    const updateSc = updateRes.result?.structuredContent as {
+      timelines: { gemini: { pool: { weeklyLeft: number; fiveHourLeft: number } } };
+    };
+    assert.equal(updateSc.timelines.gemini.pool.weeklyLeft, 72);
+    assert.equal(updateSc.timelines.gemini.pool.fiveHourLeft, 95);
+    assert.match(JSON.stringify(updateRes.result?.content), /72% left \(cached, captured/);
 
     const saveRes = await client.request('tools/call', {
       name: 'save_config',
@@ -406,5 +426,16 @@ describe('agy-usage-gauge MCP server', () => {
     };
     assert.equal(stateSc.config.reservePct, 15);
     assert.equal(stateSc.config.colorMode, 'used');
+  });
+
+  it('rejects an invalid quota source on stderr without emitting protocol output', async () => {
+    const serverPath = path.resolve(process.cwd(), 'dist/src/server/index.js');
+    await assert.rejects(promisify(execFile)(process.execPath, [serverPath, `--data_dir=${dataDir}`], {
+      env: { ...process.env, USAGE_GAUGE_QUOTA_SOURCE: 'private-value' },
+    }), {
+      code: 1,
+      stdout: '',
+      stderr: /Invalid USAGE_GAUGE_QUOTA_SOURCE: set it to auto, cli, or language-server\./,
+    });
   });
 });

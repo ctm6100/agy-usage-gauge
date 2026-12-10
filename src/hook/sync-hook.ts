@@ -1,21 +1,19 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fetchLiveQuotaSummary } from '../core/live-provider.js';
+import { resolveDataDir } from '../core/data-dir.js';
+import { POOL_IDS, QUOTA_WINDOWS } from '../core/quota-buckets.js';
+import {
+  fetchQuota, QuotaSourceConfigError, resolveQuotaSource, type QuotaRefreshOptions,
+} from '../core/quota-source.js';
 import { UsageStore } from '../core/store.js';
 
 const DEFAULT_DEBOUNCE_MS = 15_000;
 
-export interface SyncHookOptions {
+export interface SyncHookOptions extends QuotaRefreshOptions {
   dataDir: string;
   debounceMs?: number;
   force?: boolean;
-  now?: Date;
-  address?: string;
-  csrfToken?: string;
-  timeoutMs?: number;
-  fetchImpl?: typeof fetch;
 }
 
 export interface SyncHookResult {
@@ -24,26 +22,11 @@ export interface SyncHookResult {
 }
 
 export function resolveHookDataDir(argv: string[]): string {
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg.startsWith('--data_dir=')) {
-      const value = arg.slice('--data_dir='.length).trim();
-      if (value) return value;
-    } else if (arg === '--data_dir' && i + 1 < argv.length) {
-      const value = argv[i + 1].trim();
-      if (value) return value;
-    }
-  }
-  const envDir = process.env.USAGE_GAUGE_DATA_DIR?.trim();
-  if (envDir) return envDir;
-
-  const pluginData = process.env.PLUGIN_DATA?.trim();
-  if (pluginData) return pluginData;
-
-  return path.join(os.homedir(), '.gemini/antigravity/plugin_data/agy-usage-gauge');
+  return resolveDataDir(argv);
 }
 
 export async function runSyncHook(opts: SyncHookOptions): Promise<SyncHookResult> {
+  const source = opts.source ?? resolveQuotaSource();
   const now = opts.now ?? new Date();
   const debounceMs = opts.force ? 0 : (opts.debounceMs ?? DEFAULT_DEBOUNCE_MS);
   const stateExists = fs.existsSync(path.join(opts.dataDir, 'state.json'));
@@ -51,28 +34,25 @@ export async function runSyncHook(opts: SyncHookOptions): Promise<SyncHookResult
 
   if (stateExists && debounceMs > 0) {
     const state = store.getState();
-    const geminiTs = Date.parse(state.pools.gemini.capturedAt);
-    const claudeTs = Date.parse(state.pools.claude.capturedAt);
-    const latestTs = Math.max(
-      Number.isFinite(geminiTs) ? geminiTs : 0,
-      Number.isFinite(claudeTs) ? claudeTs : 0,
-      ...(state.dedicatedPools ?? []).map((pool) => Date.parse(pool.capturedAt) || 0),
-    );
+    const pools = [...POOL_IDS.map((id) => state.pools[id]), ...(state.dedicatedPools ?? [])];
+    const latestTs = Math.max(0, ...pools.flatMap((pool) => QUOTA_WINDOWS.map((window) =>
+      Date.parse(pool.bucketCapturedAt?.[window] ?? '') || 0)));
     if (latestTs > 0 && now.getTime() - latestTs < debounceMs) {
       return { synced: false, reason: 'debounced' };
     }
   }
 
-  const patch = await fetchLiveQuotaSummary({
-    address: opts.address,
-    csrfToken: opts.csrfToken,
-    timeoutMs: opts.timeoutMs ?? 1500,
+  const patch = await fetchQuota({
+    ...opts,
+    source,
     now,
-    fetchImpl: opts.fetchImpl,
+    cliTimeoutMs: Math.min(opts.cliTimeoutMs ?? 2500, 2500),
+    timeoutMs: Math.min(opts.timeoutMs ?? 1500, 1500),
+    totalTimeoutMs: Math.min(opts.totalTimeoutMs ?? 4000, 4000),
   });
 
-  if (patch && (patch.gemini || patch.claude || patch.dedicatedPools?.length)) {
-    store.updatePools(patch, now, patch.dedicatedPools ?? []);
+  if (patch) {
+    store.updatePools(patch, now);
     return { synced: true };
   }
 
@@ -94,6 +74,7 @@ function readStdinWithTimeout(timeoutMs = 250): Promise<string> {
       process.stdin.removeListener('data', onData);
       process.stdin.removeListener('end', onEnd);
       process.stdin.removeListener('error', onEnd);
+        process.stdin.pause();
       resolve(Buffer.concat(chunks).toString('utf8'));
     };
 
@@ -150,8 +131,10 @@ async function main(): Promise<void> {
       force: flags.force,
       debounceMs: flags.debounceMs,
     });
-  } catch {
-    // Fail open: never block agent lifecycle
+  } catch (error) {
+    // Fail open: never block agent lifecycle.
+    const message = error instanceof QuotaSourceConfigError ? error.message : 'Quota sync failed.';
+    process.stderr.write(`[agy-usage-gauge] ${message}\n`);
   }
 
   if (hookEventName === 'Stop') {

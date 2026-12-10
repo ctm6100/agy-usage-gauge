@@ -2,6 +2,7 @@ import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextp
 import { updateTimelineClock } from '../core/pacing';
 import type {
   ColorMode,
+  PoolId,
   StructuredGaugePayload,
   UsageConfig,
 } from '../core/types';
@@ -140,27 +141,26 @@ function formatHour(h: number): string {
 }
 
 function renderDrawer(p: StructuredGaugePayload): string {
-  const g = p.timelines.gemini;
-  const c = p.timelines.claude;
   const cfg = p.config;
+  const snapshotFields = (prefix: string, id: PoolId) => {
+    const pool = p.pools[id];
+    const timeline = p.timelines[id];
+    return `
+      <div class="drawer-grid">
+        <div class="field"><label>Weekly Left %</label><input id="${prefix}-weekly" type="number" min="0" max="100" step="any" value="${pool.weeklyLeft ?? ''}" /></div>
+        <div class="field"><label>Reset Days</label><input id="${prefix}-rdays" type="number" min="0" max="7" value="${timeline?.resetDaysLeft ?? ''}" /></div>
+        <div class="field"><label>Reset Hours</label><input id="${prefix}-rhours" type="number" min="0" max="23" value="${timeline?.resetHoursLeft ?? ''}" /></div>
+        <div class="field"><label>5h Left %</label><input id="${prefix}-5h" type="number" min="0" max="100" step="any" value="${pool.fiveHourLeft ?? ''}" /></div>
+      </div>`;
+  };
 
   return `
     <section class="drawer${drawerOpen ? ' open' : ''}" id="settings-drawer">
       <div class="drawer-section-title">Quick Update · Gemini</div>
-      <div class="drawer-grid">
-        <div class="field"><label>Weekly Left %</label><input id="g-weekly" type="number" min="0" max="100" value="${p.pools.gemini.weeklyLeft ?? ''}" /></div>
-        <div class="field"><label>Reset Days</label><input id="g-rdays" type="number" min="0" max="7" value="${g?.resetDaysLeft ?? ''}" /></div>
-        <div class="field"><label>Reset Hours</label><input id="g-rhours" type="number" min="0" max="23" value="${g?.resetHoursLeft ?? ''}" /></div>
-        <div class="field"><label>5h Left %</label><input id="g-5h" type="number" min="0" max="100" value="${p.pools.gemini.fiveHourLeft ?? ''}" /></div>
-      </div>
+      ${snapshotFields('g', 'gemini')}
 
       <div class="drawer-section-title">Quick Update · Claude &amp; GPT</div>
-      <div class="drawer-grid">
-        <div class="field"><label>Weekly Left %</label><input id="c-weekly" type="number" min="0" max="100" value="${p.pools.claude.weeklyLeft ?? ''}" /></div>
-        <div class="field"><label>Reset Days</label><input id="c-rdays" type="number" min="0" max="7" value="${c?.resetDaysLeft ?? ''}" /></div>
-        <div class="field"><label>Reset Hours</label><input id="c-rhours" type="number" min="0" max="23" value="${c?.resetHoursLeft ?? ''}" /></div>
-        <div class="field"><label>5h Left %</label><input id="c-5h" type="number" min="0" max="100" value="${p.pools.claude.fiveHourLeft ?? ''}" /></div>
-      </div>
+      ${snapshotFields('c', 'claude')}
 
       <div class="drawer-section-title">Schedule &amp; Reserve</div>
       <div class="drawer-grid">
@@ -185,7 +185,8 @@ function render() {
   }
 
   payload = updateTimelineClock(payload);
-  const { config, timelines } = payload;
+  const current = payload;
+  const { config, timelines } = current;
   const colorMode = config.colorMode;
 
   const workDayPillsHtml = DAY_PILLS.map((d) => {
@@ -218,9 +219,9 @@ function render() {
     </div>
 
     <div class="cards-grid">
-      ${renderPoolCard('gemini', payload.pools.gemini, timelines.gemini, colorMode, payload.poolSources?.gemini ?? (payload.pools.gemini.capturedAt ? 'cached' : 'unavailable'))}
-      ${renderPoolCard('claude', payload.pools.claude, timelines.claude, colorMode, payload.poolSources?.claude ?? (payload.pools.claude.capturedAt ? 'cached' : 'unavailable'))}
-      ${payload.dedicatedPools.map((pool) => renderDedicatedPool(pool, payload?.source ?? 'cached', colorMode)).join('')}
+      ${renderPoolCard('gemini', payload.pools.gemini, timelines.gemini, colorMode, payload)}
+      ${renderPoolCard('claude', payload.pools.claude, timelines.claude, colorMode, payload)}
+      ${current.dedicatedPools.map((pool) => renderDedicatedPool(pool, current, colorMode)).join('')}
     </div>
 
     ${renderDrawer(payload)}

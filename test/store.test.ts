@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { UsageStore, sanitizeConfig } from '../src/core/store.js';
+import { UsageStore, createDefaultState, sanitizeConfig } from '../src/core/store.js';
+import { createSnapshotFromCountdown } from '../src/core/pacing.js';
 
 describe('sanitizeConfig', () => {
   it('clamps reservePct, validates hours, and deduplicates holidays', () => {
@@ -65,5 +66,21 @@ describe('UsageStore', () => {
     assert.equal(history.length, 1);
     assert.equal(history[0].geminiWeeklyLeft, 48);
     assert.equal(history[0].claudeWeeklyLeft, 35);
+    assert.equal(history[0].geminiFiveHourLeft, undefined);
+    assert.equal(history[0].claudeFiveHourLeft, undefined);
+  });
+
+  it('does not promote samples while retaining distinguishable legacy measurements', () => {
+    const capturedAt = new Date('2026-12-10T10:00:00Z');
+    const legacy = createDefaultState();
+    legacy.pools.gemini = createSnapshotFromCountdown('gemini', 'Gemini', 68, 3, 1, 100, capturedAt);
+    legacy.pools.claude = createSnapshotFromCountdown('claude', 'Claude & GPT', 42, 4, 4, 100, capturedAt);
+    fs.writeFileSync(path.join(tmpDir, 'state.json'), JSON.stringify(legacy));
+    store.saveConfig({ reservePct: 10 });
+
+    const { pools } = new UsageStore(tmpDir).getState();
+    assert.deepEqual(pools.gemini.bucketCapturedAt, { weekly: capturedAt.toISOString() });
+    assert.deepEqual(pools.claude.bucketCapturedAt, {});
+    assert.equal(pools.gemini.weeklyLeft, 68);
   });
 });

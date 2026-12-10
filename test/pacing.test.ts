@@ -200,8 +200,8 @@ describe('computePoolTimeline', () => {
     const pool = createSnapshotFromCountdown('gemini', 'Gemini', 50, 2, 4, 70, now);
     const timeline = computePoolTimeline(pool, DEFAULT_CONFIG, now);
     assert.ok(timeline);
-    const remaining = renderPoolCard('gemini', pool, timeline, 'remaining', 'cached');
-    const used = renderPoolCard('gemini', pool, timeline, 'used', 'cached');
+    const remaining = renderPoolCard('gemini', pool, timeline, 'remaining', { now: now.toISOString() });
+    const used = renderPoolCard('gemini', pool, timeline, 'used', { now: now.toISOString() });
     const labels = (html: string) => [...html.matchAll(/class="week-day-label[^"]*"[^>]*>([^<]+)<\/span>/g)].map((match) => match[1]);
     assert.deepEqual(labels(remaining), ['Fri', 'Thu', 'Wed', 'Tue', 'Mon']);
     assert.deepEqual(labels(used), ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
@@ -225,8 +225,8 @@ describe('computePoolTimeline', () => {
     };
     for (const left of [0, 50, 100]) {
       const current = { ...pool, weeklyLeft: left };
-      const remaining = clip(renderPoolCard('claude', current, timeline, 'remaining', 'cached'));
-      const used = clip(renderPoolCard('claude', current, timeline, 'used', 'cached'));
+      const remaining = clip(renderPoolCard('claude', current, timeline, 'remaining', { now: now.toISOString() }));
+      const used = clip(renderPoolCard('claude', current, timeline, 'used', { now: now.toISOString() }));
       assert.ok(Math.abs(remaining.left - (100 - timeline.resetPositionPct)) < 1e-8);
       assert.ok(Math.abs((remaining.right - remaining.left) - timeline.resetPositionPct * left / 100) < 1e-8);
       assert.ok(Math.abs(used.right - timeline.resetPositionPct) < 1e-8);

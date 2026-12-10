@@ -1,3 +1,5 @@
+import type { QuotaWindow } from './quota-buckets.js';
+
 export type PoolId = 'gemini' | 'claude';
 
 export type ColorMode = 'remaining' | 'used';
@@ -32,6 +34,8 @@ export interface PoolSnapshot {
   fiveHourResetAt?: string;
   /** ISO timestamp when this snapshot was captured. */
   capturedAt: string;
+  /** Capture times for measured buckets; absent entries are not measurements. */
+  bucketCapturedAt?: Partial<Record<QuotaWindow, string>>;
 }
 
 export interface DedicatedPoolSnapshot {
@@ -42,6 +46,7 @@ export interface DedicatedPoolSnapshot {
   fiveHourLeft: number | null;
   fiveHourResetAt?: string;
   capturedAt: string;
+  bucketCapturedAt?: PoolSnapshot['bucketCapturedAt'];
 }
 
 export interface UsageState {
@@ -92,11 +97,13 @@ export interface PoolTimeline {
 
 export interface HistoryEntry {
   timestamp: string;
-  geminiWeeklyLeft: number | null;
-  claudeWeeklyLeft: number | null;
-  geminiFiveHourLeft: number | null;
-  claudeFiveHourLeft: number | null;
+  geminiWeeklyLeft?: number | null;
+  claudeWeeklyLeft?: number | null;
+  geminiFiveHourLeft?: number | null;
+  claudeFiveHourLeft?: number | null;
 }
+
+export type GaugeSource = 'live' | 'partial' | 'cached' | 'unavailable';
 
 export interface StructuredGaugePayload {
   now: string;
@@ -105,7 +112,8 @@ export interface StructuredGaugePayload {
   dedicatedPools: DedicatedPoolSnapshot[];
   timelines: Record<PoolId, PoolTimeline | null>;
   history: HistoryEntry[];
-  source?: 'live' | 'cached' | 'unavailable';
-  poolSources?: Record<PoolId, 'live' | 'cached' | 'unavailable'>;
+  source?: GaugeSource;
+  poolSources?: Record<PoolId, GaugeSource>;
   lastSyncedAt?: string;
+  freshBuckets?: Partial<Record<PoolId | DedicatedPoolSnapshot['id'], QuotaWindow[]>>;
 }

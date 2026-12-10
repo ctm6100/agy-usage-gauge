@@ -1,19 +1,36 @@
-import type { ColorMode, DedicatedPoolSnapshot, PoolId, PoolSnapshot, PoolTimeline } from '../core/types.js';
+import type { QuotaWindow } from '../core/quota-buckets.js';
+import type { ColorMode, DedicatedPoolSnapshot, PoolId, PoolSnapshot, PoolTimeline, StructuredGaugePayload } from '../core/types.js';
 import { CLAUDE_ICON, GEMINI_ICON } from './icons.js';
 
 const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+type QuotaStatus = Pick<StructuredGaugePayload, 'now' | 'source' | 'poolSources' | 'freshBuckets'>;
 
-export function renderPoolCard(id: PoolId, pool: PoolSnapshot, timeline: PoolTimeline | null, colorMode: ColorMode, source: string): string {
+function bucketStatus(pool: PoolSnapshot | DedicatedPoolSnapshot, window: QuotaWindow, payload: QuotaStatus) {
+  const weekly = window === 'weekly';
+  const value = weekly ? pool.weeklyLeft : pool.fiveHourLeft;
+  if (value === null) return { label: 'Unavailable', time: '', expired: false };
+  const reset = weekly ? pool.resetAt : pool.fiveHourResetAt;
+  const expired = Boolean(reset && Date.parse(reset) <= Date.parse(payload.now));
+  const sharedSource = pool.id === 'gemini' || pool.id === 'claude' ? payload.poolSources?.[pool.id] : payload.source;
+  const live = !expired && (payload.freshBuckets?.[pool.id]?.includes(window) ??
+    (!pool.bucketCapturedAt && sharedSource === 'live'));
+  const capture = pool.bucketCapturedAt?.[window] ?? pool.capturedAt;
+  const time = capture ? ` · ${new Date(capture).toLocaleString()}` : '';
+  return { label: live ? 'Live' : 'Cached', time, expired };
+}
+
+export function renderPoolCard(id: PoolId, pool: PoolSnapshot, timeline: PoolTimeline | null, colorMode: ColorMode, payload: QuotaStatus): string {
   const isUsed = colorMode === 'used';
   const icon = id === 'gemini' ? GEMINI_ICON : CLAUDE_ICON;
   const displayName = id === 'gemini' ? 'Gemini' : 'Claude & GPT';
-  const status = source === 'live' ? 'Live' : source === 'cached' ? 'Cached' : 'Unavailable';
-  const captured = pool.capturedAt ? ` · ${new Date(pool.capturedAt).toLocaleString()}` : '';
-  if (!timeline || pool.weeklyLeft === null) {
+  const weekly = bucketStatus(pool, 'weekly', payload);
+  const fiveHour = bucketStatus(pool, 'fiveHour', payload);
+  if (!timeline || pool.weeklyLeft === null || weekly.expired) {
     const format = (value: number | null) => value === null ? 'unavailable' :
       `${Math.round(isUsed ? 100 - value : value)}% ${isUsed ? 'used' : 'left'}`;
     return `<article class="pool-card"><div class="pool-name">${displayName}</div>
-      <div>${status}${captured}</div><div>Weekly ${format(pool.weeklyLeft)} · Reset unavailable</div><div>5h ${format(pool.fiveHourLeft)}</div></article>`;
+      <div>Weekly ${format(pool.weeklyLeft)} · ${weekly.label}${weekly.time}${weekly.expired ? ' · Reset passed' : ' · Reset unavailable'}</div>
+      <div>5h ${format(pool.fiveHourLeft)}${pool.fiveHourLeft === null ? '' : ` · ${fiveHour.label}${fiveHour.time}`}</div></article>`;
   }
 
   const weeklyLeft = Math.max(0, Math.min(100, Math.round(pool.weeklyLeft)));
@@ -74,7 +91,7 @@ export function renderPoolCard(id: PoolId, pool: PoolSnapshot, timeline: PoolTim
               ${pool.fiveHourLeft === null ? '<span class="five-hour-pct">Unavailable</span>' : `<div class="five-hour-track">
                 ${fiveHourBarsHtml}
               </div>
-              <span class="five-hour-pct">${fiveHourPct}%</span>`}
+              <span class="five-hour-pct" title="${fiveHour.label}${fiveHour.time}">${fiveHourPct}%${fiveHour.label === 'Cached' ? ' · Cached' : ''}</span>`}
             </div>
           </div>
         </div>
@@ -86,7 +103,7 @@ export function renderPoolCard(id: PoolId, pool: PoolSnapshot, timeline: PoolTim
 
       <div class="weekly-inner-card">
         <div class="weekly-top-row">
-          <span class="weekly-cycle-text" title="${status}${captured}">Weekly · ${timeline.segmentCount}d (${timeline.cycleRange}) · ${status}<span class="sync-time">${captured}</span></span>
+          <span class="weekly-cycle-text" title="${weekly.label}${weekly.time}">Weekly · ${timeline.segmentCount}d (${timeline.cycleRange}) · ${weekly.label}<span class="sync-time">${weekly.time}</span></span>
           <span class="flow-hint">${isUsed ? 'Time →' : '← Time'}</span>
         </div>
 
@@ -125,16 +142,18 @@ export function renderPoolCard(id: PoolId, pool: PoolSnapshot, timeline: PoolTim
   `;
 }
 
-export function renderDedicatedPool(pool: DedicatedPoolSnapshot, source: string, colorMode: ColorMode): string {
+export function renderDedicatedPool(pool: DedicatedPoolSnapshot, payload: QuotaStatus, colorMode: ColorMode): string {
   const name = pool.id === 'argon' ? 'Gemini Argon' : 'Gemini Carbon';
   const format = (value: number | null) => value === null ? 'unavailable' :
     `${Math.round((colorMode === 'used' ? 100 - value : value) * 10) / 10}% ${colorMode === 'used' ? 'used' : 'left'}`;
   const weekly = format(pool.weeklyLeft);
   const fiveHour = format(pool.fiveHourLeft);
+  const weeklyStatus = bucketStatus(pool, 'weekly', payload);
+  const fiveHourStatus = bucketStatus(pool, 'fiveHour', payload);
   const reset = pool.resetAt && Number.isFinite(Date.parse(pool.resetAt))
-    ? ` · Resets ${new Date(pool.resetAt).toLocaleString()}` : '';
+    ? ` · ${weeklyStatus.expired ? 'Reset passed' : 'Resets'} ${new Date(pool.resetAt).toLocaleString()}` : '';
   return `<article class="pool-card"><div class="pool-name">${name}</div>
-    <div>${source === 'live' ? 'Live' : 'Cached'}</div>
-    <div>Weekly ${weekly}${reset}</div><div>5h ${fiveHour}</div></article>`;
+    <div>Weekly ${weekly}${reset}${pool.weeklyLeft === null ? '' : ` · ${weeklyStatus.label}${weeklyStatus.time}`}</div>
+    <div>5h ${fiveHour}${pool.fiveHourLeft === null ? '' : ` · ${fiveHourStatus.label}${fiveHourStatus.time}`}</div></article>`;
 }
 

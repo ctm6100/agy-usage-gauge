@@ -1,9 +1,7 @@
 import { computeStructuredPayload } from './pacing.js';
+import type { QuotaPatch } from './quota-buckets.js';
 import type { UsageStore } from './store.js';
 import type {
-  PoolId,
-  DedicatedPoolSnapshot,
-  PoolSnapshot,
   StructuredGaugePayload,
   UsageConfig,
   UsageState,
@@ -11,7 +9,7 @@ import type {
 
 export interface UsageProvider {
   getState(): UsageState;
-  updateSnapshot(patch: Partial<Record<PoolId, Partial<PoolSnapshot>>>): UsageState;
+  updateSnapshot(patch: QuotaPatch, now?: Date): UsageState;
   saveConfig(patch: Partial<UsageConfig>): UsageConfig;
   getPayload(now?: Date): StructuredGaugePayload;
 }
@@ -23,12 +21,8 @@ export class LocalSnapshotProvider implements UsageProvider {
     return this.store.getState();
   }
 
-  updateSnapshot(patch: Partial<Record<PoolId, Partial<PoolSnapshot>>>): UsageState {
-    return this.store.updatePools(patch);
-  }
-
-  updateLiveSnapshot(patch: Partial<Record<PoolId, Partial<PoolSnapshot>>>, now: Date, dedicatedPools: DedicatedPoolSnapshot[]): UsageState {
-    return this.store.updatePools(patch, now, dedicatedPools);
+  updateSnapshot(patch: QuotaPatch, now?: Date): UsageState {
+    return this.store.updatePools(patch, now);
   }
 
   saveConfig(patch: Partial<UsageConfig>): UsageConfig {

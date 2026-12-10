@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -10,52 +9,22 @@ import {
   registerAppTool,
 } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
+import { resolveDataDir } from '../core/data-dir.js';
 import { HybridLiveProvider } from '../core/live-provider.js';
 import { createSnapshotFromCountdown } from '../core/pacing.js';
+import { resolveQuotaSource } from '../core/quota-source.js';
+import { formatQuotaSummary } from '../core/quota-summary.js';
 import { UsageStore } from '../core/store.js';
-import type { PoolId, PoolSnapshot, StructuredGaugePayload } from '../core/types.js';
+import type { PoolId, PoolSnapshot } from '../core/types.js';
 import { startUsageOverlay } from './usage-overlay.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_URI = 'ui://usage-gauge/app.html';
 
-function resolveDataDir(argv: string[]): string {
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg.startsWith('--data_dir=')) {
-      const value = arg.slice('--data_dir='.length).trim();
-      if (value) return value;
-    } else if (arg === '--data_dir' && i + 1 < argv.length) {
-      const value = argv[i + 1].trim();
-      if (value) return value;
-    }
-  }
-  const envDir = process.env.USAGE_GAUGE_DATA_DIR?.trim();
-  if (envDir) return envDir;
-  const pluginData = process.env.PLUGIN_DATA?.trim();
-  if (pluginData) return pluginData;
-  return path.join(os.homedir(), '.gemini/antigravity/plugin_data/agy-usage-gauge');
-}
-
 function resolveAppHtmlPath(): string {
   const envPath = process.env.USAGE_GAUGE_APP_HTML?.trim();
   if (envPath) return envPath;
   return path.resolve(__dirname, '../../app.html');
-}
-
-function formatPayloadSummary(payload: StructuredGaugePayload): string {
-  const summaries = (['gemini', 'claude'] as const).map((id) => {
-    const pool = payload.pools[id];
-    const timeline = payload.timelines[id];
-    const status = payload.poolSources?.[id] ?? (pool.capturedAt ? 'cached' : 'unavailable');
-    const weekly = pool.weeklyLeft === null ? 'unavailable' : `${pool.weeklyLeft}%`;
-    const fiveHour = pool.fiveHourLeft === null ? 'unavailable' : `${pool.fiveHourLeft}%`;
-    return `${pool.name} (${status}): ${weekly} weekly left, ${fiveHour} 5h left${timeline ? `, resets ${timeline.resetText}, safe/workday ${timeline.safePerWorkDay.toFixed(1)}%` : ''}`;
-  });
-  for (const pool of payload.dedicatedPools) {
-    summaries.push(`${pool.name} (${payload.source === 'live' ? 'live' : 'cached'}): ${pool.weeklyLeft === null ? 'unavailable' : `${pool.weeklyLeft}%`} weekly left, ${pool.fiveHourLeft === null ? 'unavailable' : `${pool.fiveHourLeft}%`} 5h left`);
-  }
-  return summaries.join('\n');
 }
 
 const poolInputSchema = z
@@ -67,10 +36,25 @@ const poolInputSchema = z
   })
   .optional();
 
+function manualPatch(
+  inputs: Partial<Record<PoolId, z.infer<typeof poolInputSchema>>>, now: Date,
+): Partial<Record<PoolId, Partial<PoolSnapshot>>> {
+  const patch: Partial<Record<PoolId, Partial<PoolSnapshot>>> = {};
+  for (const id of ['gemini', 'claude'] as const) {
+    const pool = inputs[id];
+    if (pool) patch[id] = createSnapshotFromCountdown(
+      id, id === 'gemini' ? 'Gemini' : 'Claude & GPT',
+      pool.weeklyLeft, pool.resetDays, pool.resetHours, pool.fiveHourLeft, now,
+    );
+  }
+  return patch;
+}
+
 async function main(): Promise<void> {
+  const source = resolveQuotaSource();
   const dataDir = resolveDataDir(process.argv.slice(2));
   const store = new UsageStore(dataDir);
-  const provider = new HybridLiveProvider(store);
+  const provider = new HybridLiveProvider(store, { source });
   if (process.env.USAGE_GAUGE_VIEW_USAGE_OVERLAY === '1') {
     try {
       const stopOverlay = await startUsageOverlay(provider, path.resolve(__dirname, '../../overlay.js'));
@@ -147,7 +131,40 @@ async function main(): Promise<void> {
         content: [
           {
             type: 'text',
-            text: formatPayloadSummary(payload),
+            text: formatQuotaSummary(payload).text,
+          },
+        ],
+        structuredContent: payload as unknown as Record<string, unknown>,
+      };
+    },
+  );
+
+  registerAppTool(
+    server,
+    'update_usage_snapshot',
+    {
+      title: 'Update Usage Snapshot',
+      description:
+        'Update Gemini and/or Claude & GPT usage quota snapshot from View Usage values (weeklyLeft %, resetDays, resetHours, fiveHourLeft %).',
+      inputSchema: {
+        gemini: poolInputSchema,
+        claude: poolInputSchema,
+      },
+      _meta: {
+        ui: {
+          resourceUri: APP_URI,
+        },
+      },
+    },
+    async ({ gemini, claude }) => {
+      const now = new Date();
+      if (gemini || claude) provider.updateSnapshot(manualPatch({ gemini, claude }, now), now);
+      const payload = provider.getCachedPayload(now);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: formatQuotaSummary(payload).text,
           },
         ],
         structuredContent: payload as unknown as Record<string, unknown>,
@@ -180,34 +197,9 @@ async function main(): Promise<void> {
     },
     async ({ gemini, claude, ...configPatch }) => {
       const now = new Date();
-      if (gemini || claude) {
-        const patch: Partial<Record<PoolId, Partial<PoolSnapshot>>> = {};
-        if (gemini) {
-          patch.gemini = createSnapshotFromCountdown(
-            'gemini',
-            'Gemini',
-            gemini.weeklyLeft,
-            gemini.resetDays,
-            gemini.resetHours,
-            gemini.fiveHourLeft,
-            now,
-          );
-        }
-        if (claude) {
-          patch.claude = createSnapshotFromCountdown(
-            'claude',
-            'Claude & GPT',
-            claude.weeklyLeft,
-            claude.resetDays,
-            claude.resetHours,
-            claude.fiveHourLeft,
-            now,
-          );
-        }
-        provider.updateSnapshot(patch);
-      }
+      if (gemini || claude) provider.updateSnapshot(manualPatch({ gemini, claude }, now), now);
       provider.saveConfig(configPatch);
-      const payload = provider.getPayload(now);
+      const payload = provider.getCachedPayload(now);
       return {
         content: [
           {
@@ -239,7 +231,7 @@ async function main(): Promise<void> {
         content: [
           {
             type: 'text',
-            text: formatPayloadSummary(payload),
+            text: formatQuotaSummary(payload).text,
           },
         ],
         structuredContent: payload as unknown as Record<string, unknown>,

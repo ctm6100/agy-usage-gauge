@@ -4,6 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import { clearTimeout, setTimeout } from 'node:timers';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -90,9 +91,10 @@ function isAlive(pid: number): boolean {
   catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
 }
 
-async function daemonCandidates(dirs: string[]): Promise<LsEndpoint[]> {
+async function daemonCandidates(dirs: string[], deadline: number): Promise<LsEndpoint[]> {
   const entries: Array<{ endpoint: LsEndpoint; mtime: number }> = [];
   for (const dir of dirs) {
+    if (Date.now() >= deadline) break;
     let names: string[];
     try { names = await fs.readdir(dir); }
     catch (error) {
@@ -102,6 +104,7 @@ async function daemonCandidates(dirs: string[]): Promise<LsEndpoint[]> {
       continue;
     }
     for (const name of names.filter((n) => /^hub_.*\.json$/i.test(n))) {
+      if (Date.now() >= deadline) break;
       try {
         const file = path.join(dir, name);
         const [text, stat] = await Promise.all([fs.readFile(file, 'utf8'), fs.stat(file)]);
@@ -124,7 +127,7 @@ async function processCandidates(deadline: number): Promise<LsEndpoint[]> {
   if (process.platform === 'win32' || typeof process.getuid !== 'function') return [];
   const result: LsEndpoint[] = [];
   try {
-    const { stdout } = await execFileAsync('ps', ['-u', String(process.getuid()), '-o', 'pid=,ppid=,command='], { timeout: Math.max(1, deadline - Date.now()), maxBuffer: 2 * 1024 * 1024 });
+    const { stdout } = await execFileAsync('ps', ['-u', String(process.getuid()), '-o', 'pid=,ppid=,command='], { timeout: Math.max(1, deadline - Date.now()), killSignal: 'SIGKILL', maxBuffer: 2 * 1024 * 1024 });
     for (const line of stdout.split('\n')) {
       if (Date.now() >= deadline || result.length >= 16) break;
       const match = line.trim().match(/^(\d+)\s+\d+\s+(.+)$/);
@@ -138,7 +141,7 @@ async function processCandidates(deadline: number): Promise<LsEndpoint[]> {
       if (explicitPort) ports.push(explicitPort);
       else {
         try {
-          const output = await execFileAsync('lsof', ['-Pan', '-p', match[1], '-iTCP', '-sTCP:LISTEN'], { timeout: Math.max(1, deadline - Date.now()) });
+          const output = await execFileAsync('lsof', ['-Pan', '-p', match[1], '-iTCP', '-sTCP:LISTEN'], { timeout: Math.max(1, deadline - Date.now()), killSignal: 'SIGKILL' });
           for (const portMatch of output.stdout.matchAll(/:(\d{1,5})\s+\(LISTEN\)/gi)) {
             const port = validPort(portMatch[1]);
             if (port) ports.push(port);
@@ -162,6 +165,7 @@ export async function discoverLsEndpoint(options: DiscoveryOptions = {}): Promis
     path.join(base, 'antigravity-cli', 'daemon'),
   ];
   const timeout = options.timeoutMs ?? 800;
+  if (timeout < 1) return null;
   const deadline = Date.now() + Math.min(timeout * 2, 1600);
   const probe = async (candidates: LsEndpoint[]) => {
     for (const candidate of candidates) {
@@ -174,7 +178,21 @@ export async function discoverLsEndpoint(options: DiscoveryOptions = {}): Promis
     }
     return null;
   };
-  const daemon = await probe(await daemonCandidates(dirs));
-  if (daemon || options.processDiscovery === false || Date.now() >= deadline) return daemon;
-  return probe(await processCandidates(deadline));
+  let cancelTimer: (() => void) | undefined;
+  const search = async () => {
+    const daemon = await probe(await daemonCandidates(dirs, deadline));
+    if (daemon || options.processDiscovery === false || Date.now() >= deadline) return daemon;
+    return probe(await processCandidates(deadline));
+  };
+  try {
+    return await Promise.race([
+      search(),
+      new Promise<null>((resolve) => {
+        const timer = setTimeout(() => resolve(null), Math.max(0, deadline - Date.now()));
+        cancelTimer = () => clearTimeout(timer);
+      }),
+    ]);
+  } finally {
+    cancelTimer?.();
+  }
 }

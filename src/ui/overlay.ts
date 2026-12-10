@@ -136,10 +136,9 @@ if (!window.__agyUsageGaugeOverlay) {
     renderedMinute = Math.floor(Date.now() / 60_000);
     const mode = payload.config.colorMode;
     content.innerHTML = (['gemini', 'claude'] as const).map((id) =>
-      renderPoolCard(id, payload.pools[id], payload.timelines[id], mode,
-        payload.poolSources?.[id] ?? (payload.pools[id].capturedAt ? 'cached' : 'unavailable')),
+      renderPoolCard(id, payload.pools[id], payload.timelines[id], mode, payload),
     ).join('') + payload.dedicatedPools.map((pool) =>
-      renderDedicatedPool(pool, payload.source ?? 'cached', mode),
+      renderDedicatedPool(pool, payload, mode),
     ).join('');
     position();
   };
@@ -158,6 +157,7 @@ if (!window.__agyUsageGaugeOverlay) {
       latestPayload = {
         ...payload,
         source: payload.source === 'unavailable' ? 'unavailable' : 'cached',
+        freshBuckets: undefined,
         poolSources: {
           gemini: payload.pools.gemini.capturedAt ? 'cached' : 'unavailable',
           claude: payload.pools.claude.capturedAt ? 'cached' : 'unavailable',
