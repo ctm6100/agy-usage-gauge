@@ -1,0 +1,18 @@
+{
+  "agy-usage-gauge-sync": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./bin/usage-gauge-sync-hook",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./bin/usage-gauge-sync-hook",
+        "timeout": 5
+      }
+    ]
+  }
+}

@@ -12,6 +12,7 @@
   "include": [
     "src/core/**/*.ts",
     "src/server/**/*.ts",
+    "src/hook/**/*.ts",
     "test/**/*.ts"
   ]
 }
