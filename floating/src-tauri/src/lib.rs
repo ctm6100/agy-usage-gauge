@@ -139,7 +139,7 @@ fn cleanup_pid_file(pid_file: &Path) {
 fn spawn_node_cli(
     cli_js: &Path,
     data_dir_arg: &str,
-    cached: bool,
+    extra_args: &[String],
 ) -> Result<std::process::Output, String> {
     let candidates = ["node", "/opt/homebrew/bin/node", "/usr/local/bin/node"];
     let mut last_err = None;
@@ -147,8 +147,8 @@ fn spawn_node_cli(
     for bin in candidates {
         let mut cmd = Command::new(bin);
         cmd.arg(cli_js).arg("--json").arg(data_dir_arg);
-        if cached {
-            cmd.arg("--cached");
+        for arg in extra_args {
+            cmd.arg(arg);
         }
         match cmd.output() {
             Ok(output) => return Ok(output),
@@ -167,6 +167,45 @@ fn spawn_node_cli(
     ))
 }
 
+fn run_usage_cli(
+    repo_root: &Path,
+    data_dir: &Path,
+    extra_args: &[String],
+) -> Result<serde_json::Value, String> {
+    let data_dir_arg = format!("--data_dir={}", data_dir.display());
+    let cli_js = repo_root.join("dist/src/cli/usage-gauge.js");
+    let bin_sh = repo_root.join("bin/usage-gauge");
+
+    let output = if cli_js.exists() {
+        spawn_node_cli(&cli_js, &data_dir_arg, extra_args)?
+    } else if bin_sh.exists() {
+        let mut cmd = Command::new(&bin_sh);
+        cmd.arg("--json").arg(&data_dir_arg);
+        for arg in extra_args {
+            cmd.arg(arg);
+        }
+        cmd.output()
+            .map_err(|e| format!("Failed to execute {}: {e}", bin_sh.display()))?
+    } else {
+        return Err(format!(
+            "Usage Gauge CLI not found under {}. Run npm run build:server.",
+            repo_root.display()
+        ));
+    };
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("Usage Gauge CLI exited with status {}", output.status)
+        } else {
+            stderr
+        });
+    }
+
+    serde_json::from_slice::<serde_json::Value>(&output.stdout)
+        .map_err(|e| format!("Failed to parse Usage Gauge JSON output: {e}"))
+}
+
 #[tauri::command]
 async fn fetch_usage_payload(
     state: tauri::State<'_, AppState>,
@@ -177,44 +216,33 @@ async fn fetch_usage_payload(
         .clone()
         .ok_or_else(|| "Could not locate agy-usage-gauge repository root".to_string())?;
     let data_dir = state.data_dir.clone();
-    let cached_only = cached.unwrap_or(false);
+    let extra_args = if cached.unwrap_or(false) {
+        vec!["--cached".to_string()]
+    } else {
+        Vec::new()
+    };
 
-    tauri::async_runtime::spawn_blocking(move || {
-        let data_dir_arg = format!("--data_dir={}", data_dir.display());
-        let cli_js = repo_root.join("dist/src/cli/usage-gauge.js");
-        let bin_sh = repo_root.join("bin/usage-gauge");
+    tauri::async_runtime::spawn_blocking(move || run_usage_cli(&repo_root, &data_dir, &extra_args))
+        .await
+        .map_err(|e| format!("Refresh task failed: {e}"))?
+}
 
-        let output = if cli_js.exists() {
-            spawn_node_cli(&cli_js, &data_dir_arg, cached_only)?
-        } else if bin_sh.exists() {
-            let mut cmd = Command::new(&bin_sh);
-            cmd.arg("--json").arg(&data_dir_arg);
-            if cached_only {
-                cmd.arg("--cached");
-            }
-            cmd.output()
-                .map_err(|e| format!("Failed to execute {}: {e}", bin_sh.display()))?
-        } else {
-            return Err(format!(
-                "Usage Gauge CLI not found under {}. Run npm run build:server.",
-                repo_root.display()
-            ));
-        };
+#[tauri::command]
+async fn save_usage_config(
+    state: tauri::State<'_, AppState>,
+    patch: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let repo_root = state
+        .repo_root
+        .clone()
+        .ok_or_else(|| "Could not locate agy-usage-gauge repository root".to_string())?;
+    let data_dir = state.data_dir.clone();
+    let serialized = serde_json::to_string(&patch).map_err(|e| e.to_string())?;
+    let extra_args = vec![format!("--save-config={serialized}")];
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                format!("Usage Gauge CLI exited with status {}", output.status)
-            } else {
-                stderr
-            });
-        }
-
-        serde_json::from_slice::<serde_json::Value>(&output.stdout)
-            .map_err(|e| format!("Failed to parse Usage Gauge JSON output: {e}"))
-    })
-    .await
-    .map_err(|e| format!("Refresh task failed: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || run_usage_cli(&repo_root, &data_dir, &extra_args))
+        .await
+        .map_err(|e| format!("Save config task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -348,6 +376,11 @@ fn set_always_on_top(
 }
 
 #[tauri::command]
+fn start_dragging(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn close_widget(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
     cleanup_pid_file(&state.pid_file);
     app.exit(0);
@@ -391,9 +424,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             fetch_usage_payload,
+            save_usage_config,
             set_widget_size,
             set_pin_mode,
             set_always_on_top,
+            start_dragging,
             close_widget,
         ])
         .build(tauri::generate_context!())

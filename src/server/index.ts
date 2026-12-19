@@ -11,11 +11,9 @@ import {
 import { z } from 'zod';
 import { resolveDataDir } from '../core/data-dir.js';
 import { HybridLiveProvider } from '../core/live-provider.js';
-import { createSnapshotFromCountdown } from '../core/pacing.js';
 import { resolveQuotaSource } from '../core/quota-source.js';
 import { formatQuotaSummary } from '../core/quota-summary.js';
 import { UsageStore } from '../core/store.js';
-import type { PoolId, PoolSnapshot } from '../core/types.js';
 import { startUsageOverlay } from './usage-overlay.js';
 import { toggleFloatingGauge } from './floating-launcher.js';
 
@@ -26,29 +24,6 @@ function resolveAppHtmlPath(): string {
   const envPath = process.env.USAGE_GAUGE_APP_HTML?.trim();
   if (envPath) return envPath;
   return path.resolve(__dirname, '../../app.html');
-}
-
-const poolInputSchema = z
-  .object({
-    weeklyLeft: z.number().min(0).max(100),
-    resetDays: z.number().min(0),
-    resetHours: z.number().min(0),
-    fiveHourLeft: z.number().min(0).max(100),
-  })
-  .optional();
-
-function manualPatch(
-  inputs: Partial<Record<PoolId, z.infer<typeof poolInputSchema>>>, now: Date,
-): Partial<Record<PoolId, Partial<PoolSnapshot>>> {
-  const patch: Partial<Record<PoolId, Partial<PoolSnapshot>>> = {};
-  for (const id of ['gemini', 'claude'] as const) {
-    const pool = inputs[id];
-    if (pool) patch[id] = createSnapshotFromCountdown(
-      id, id === 'gemini' ? 'Gemini' : 'Claude & GPT',
-      pool.weeklyLeft, pool.resetDays, pool.resetHours, pool.fiveHourLeft, now,
-    );
-  }
-  return patch;
 }
 
 async function main(): Promise<void> {
@@ -107,12 +82,9 @@ async function main(): Promise<void> {
     server,
     'open_usage_gauge',
     {
-      title: 'Open Usage Gauge',
-      description:
-        'Open the interactive Usage Gauge UI showing Gemini and Claude & GPT weekly quota pacing, working-day budget, and 5-hour limits.',
-      inputSchema: {
-        focusPool: z.enum(['all', 'gemini', 'claude']).optional(),
-      },
+      title: 'Usage Gauge',
+      description: 'Open Usage Gauge UI.',
+      inputSchema: {},
       _meta: {
         ui: {
           resourceUri: APP_URI,
@@ -142,43 +114,10 @@ async function main(): Promise<void> {
 
   registerAppTool(
     server,
-    'update_usage_snapshot',
-    {
-      title: 'Update Usage Snapshot',
-      description:
-        'Update Gemini and/or Claude & GPT usage quota snapshot from View Usage values (weeklyLeft %, resetDays, resetHours, fiveHourLeft %).',
-      inputSchema: {
-        gemini: poolInputSchema,
-        claude: poolInputSchema,
-      },
-      _meta: {
-        ui: {
-          resourceUri: APP_URI,
-        },
-      },
-    },
-    async ({ gemini, claude }) => {
-      const now = new Date();
-      if (gemini || claude) provider.updateSnapshot(manualPatch({ gemini, claude }, now), now);
-      const payload = provider.getCachedPayload(now);
-      return {
-        content: [
-          {
-            type: 'text',
-            text: formatQuotaSummary(payload).text,
-          },
-        ],
-        structuredContent: payload as unknown as Record<string, unknown>,
-      };
-    },
-  );
-
-  registerAppTool(
-    server,
     'save_config',
     {
-      title: 'Save Usage Gauge Config',
-      description: 'Persist Usage Gauge working-day, reserve, color-mode settings, and optional manual snapshots.',
+      title: 'Save Config',
+      description: 'Save Usage Gauge settings.',
       inputSchema: {
         workDays: z.array(z.number().int().min(0).max(6)).optional(),
         workStartHour: z.number().int().min(0).max(23).optional(),
@@ -187,8 +126,6 @@ async function main(): Promise<void> {
         colorMode: z.enum(['remaining', 'used']).optional(),
         reservePct: z.number().min(0).max(50).optional(),
         holidays: z.array(z.string()).optional(),
-        gemini: poolInputSchema,
-        claude: poolInputSchema,
       },
       _meta: {
         ui: {
@@ -196,9 +133,8 @@ async function main(): Promise<void> {
         },
       },
     },
-    async ({ gemini, claude, ...configPatch }) => {
+    async (configPatch) => {
       const now = new Date();
-      if (gemini || claude) provider.updateSnapshot(manualPatch({ gemini, claude }, now), now);
       provider.saveConfig(configPatch);
       const payload = provider.getCachedPayload(now);
       return {
@@ -218,7 +154,7 @@ async function main(): Promise<void> {
     'get_usage_state',
     {
       title: 'Get Usage State',
-      description: 'Return the current Usage Gauge state, pacing timelines, and history.',
+      description: 'Get quota state.',
       inputSchema: { refresh: z.boolean().optional() },
       _meta: {
         ui: {
@@ -246,8 +182,8 @@ async function main(): Promise<void> {
     server,
     'toggle_floating_gauge',
     {
-      title: 'Toggle Floating Usage Gauge',
-      description: 'Open, close, toggle, or check status of the floating Tauri Usage Gauge widget.',
+      title: 'Toggle Floating Gauge',
+      description: 'Toggle floating widget.',
       inputSchema: {
         action: z.enum(['toggle', 'open', 'close', 'status']).optional(),
       },

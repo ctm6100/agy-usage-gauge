@@ -1,6 +1,7 @@
-import type { StructuredGaugePayload } from '../core/types';
+import type { ColorMode, StructuredGaugePayload } from '../core/types';
 import { updateTimelineClock } from '../core/pacing';
-import { renderDedicatedPool, renderPoolCard } from './pool-cards';
+import { renderContextCard } from './context-card';
+import { formatFiveHourCountdown, renderDedicatedPool, renderPoolCard } from './pool-cards';
 
 declare const __GAUGE_OVERLAY_CSS__: string;
 
@@ -19,6 +20,8 @@ if (!window.__agyUsageGaugeOverlay) {
   let content: HTMLElement | null = null;
   let latestPayload: StructuredGaugePayload | null = null;
   let visiblePayload: StructuredGaugePayload | null = null;
+  let modeOverride: ColorMode | null = null;
+  let contextDetailsOpen = false;
   let renderedMinute = -1;
   let anchor: Element | null = null;
   let aboveModelMenu = false;
@@ -134,14 +137,39 @@ if (!window.__agyUsageGaugeOverlay) {
     if (!content) return;
     payload = updateTimelineClock(payload);
     renderedMinute = Math.floor(Date.now() / 60_000);
-    const mode = payload.config.colorMode;
-    content.innerHTML = (['gemini', 'claude'] as const).map((id) =>
-      renderPoolCard(id, payload.pools[id], payload.timelines[id], mode, payload),
-    ).join('') + payload.dedicatedPools.map((pool) =>
-      renderDedicatedPool(pool, payload, mode),
-    ).join('');
+    const mode = modeOverride ?? payload.config.colorMode;
+    content.innerHTML = renderContextCard(payload.context, { detailsOpen: contextDetailsOpen }) +
+      (['gemini', 'claude'] as const).map((id) =>
+        renderPoolCard(id, payload.pools[id], payload.timelines[id], mode, payload),
+      ).join('') + payload.dedicatedPools.map((pool) =>
+        renderDedicatedPool(pool, payload, mode),
+      ).join('');
+    content.querySelectorAll<HTMLButtonElement>('[data-toggle-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const current = modeOverride ?? visiblePayload?.config.colorMode ?? 'remaining';
+        modeOverride = current === 'remaining' ? 'used' : 'remaining';
+        if (visiblePayload) render(visiblePayload);
+      });
+    });
+    content.querySelectorAll<HTMLDetailsElement>('.context-details').forEach((details) => {
+      details.addEventListener('toggle', () => {
+        contextDetailsOpen = Boolean(details.open);
+        position();
+      });
+    });
     position();
   };
+
+  const countdownTimer = window.setInterval(() => {
+    if (!content) return;
+    const nowMs = Date.now();
+    content.querySelectorAll<HTMLElement>('[data-five-hour-reset]').forEach((el) => {
+      const text = formatFiveHourCountdown(el.dataset.fiveHourReset, nowMs);
+      const label = el.querySelector('.five-hour-timer-text');
+      if (text === null) el.style.display = 'none';
+      else if (label) label.textContent = text;
+    });
+  }, 1_000);
 
   const timer = window.setInterval(() => {
     if (Date.now() - lastHeartbeat > 15_000) window.__agyUsageGaugeOverlay?.dispose();
@@ -171,6 +199,7 @@ if (!window.__agyUsageGaugeOverlay) {
     dispose: () => {
       close();
       window.clearInterval(timer);
+      window.clearInterval(countdownTimer);
       document.removeEventListener('click', onClick, true);
       document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', position);

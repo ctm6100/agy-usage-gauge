@@ -6,7 +6,8 @@ import type {
   StructuredGaugePayload,
   UsageConfig,
 } from '../core/types';
-import { renderDedicatedPool, renderPoolCard } from './pool-cards';
+import { renderContextCard } from './context-card';
+import { formatFiveHourCountdown, renderDedicatedPool, renderPoolCard } from './pool-cards';
 
 const DAY_PILLS = [
   { dow: 1, label: 'M' },
@@ -24,13 +25,14 @@ const FLOATING_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
 
 let payload: StructuredGaugePayload | null = null;
 let drawerOpen = false;
-let isSaving = false;
+let contextDetailsOpen = false;
 let isRefreshing = false;
+let contextPollInFlight = false;
 let floatingOpen = false;
 let floatingNotice: string | null = null;
 
 const root = document.getElementById('app') as HTMLElement;
-const app = new App({ name: 'agy-usage-gauge', version: '0.1.0' });
+const app = new App({ name: 'agy-usage-gauge', version: '0.2.0' });
 
 function applyHostContext(ctx: ReturnType<App['getHostContext']>) {
   if (!ctx) return;
@@ -63,6 +65,19 @@ app.onhostcontextchanged = (ctx) => {
   applyHostContext(ctx);
 };
 
+function tickFiveHourTimers() {
+  const nowMs = Date.now();
+  root.querySelectorAll<HTMLElement>('[data-five-hour-reset]').forEach((el) => {
+    const text = formatFiveHourCountdown(el.dataset.fiveHourReset, nowMs);
+    const label = el.querySelector('.five-hour-timer-text');
+    if (text === null) {
+      el.style.display = 'none';
+    } else if (label) {
+      label.textContent = text;
+    }
+  });
+}
+
 async function init() {
   let connectError: unknown = null;
   try {
@@ -94,16 +109,41 @@ async function init() {
   if (payload) void refreshUsageState(true);
   void syncFloatingStatus('status');
 
+  setInterval(tickFiveHourTimers, 1_000);
+
   setInterval(() => {
-    if (!isSaving && !drawerOpen) {
+    if (!drawerOpen && !isRefreshing && !document.hidden) {
+      void pollContextState();
+    }
+  }, 5_000);
+
+  setInterval(() => {
+    if (!drawerOpen) {
       if (payload) render();
       if (!isRefreshing) void refreshUsageState(true);
     }
   }, 60_000);
 }
 
+async function pollContextState() {
+  if (contextPollInFlight || !payload) return;
+  contextPollInFlight = true;
+  try {
+    const res = await app.callServerTool({ name: 'get_usage_state', arguments: { refresh: false } });
+    const sc = res?.structuredContent as StructuredGaugePayload | undefined;
+    if (sc && 'context' in sc && sc.context?.etag !== payload.context?.etag) {
+      payload = { ...payload, context: sc.context ?? null };
+      render();
+    }
+  } catch {
+    // Ignore transient poll errors.
+  } finally {
+    contextPollInFlight = false;
+  }
+}
+
 async function refreshUsageState(silent = false) {
-  if (isRefreshing || isSaving) return;
+  if (isRefreshing) return;
   isRefreshing = true;
   if (!silent) render();
   try {
@@ -140,43 +180,15 @@ async function saveConfigPatch(patch: Partial<UsageConfig>) {
   }
 }
 
-function formatHour(h: number): string {
-  return `${String(h).padStart(2, '0')}:00`;
-}
-
 function renderDrawer(p: StructuredGaugePayload): string {
   const cfg = p.config;
-  const snapshotFields = (prefix: string, id: PoolId) => {
-    const pool = p.pools[id];
-    const timeline = p.timelines[id];
-    return `
-      <div class="drawer-grid">
-        <div class="field"><label>Weekly Left %</label><input id="${prefix}-weekly" type="number" min="0" max="100" step="any" value="${pool.weeklyLeft ?? ''}" /></div>
-        <div class="field"><label>Reset Days</label><input id="${prefix}-rdays" type="number" min="0" max="7" value="${timeline?.resetDaysLeft ?? ''}" /></div>
-        <div class="field"><label>Reset Hours</label><input id="${prefix}-rhours" type="number" min="0" max="23" value="${timeline?.resetHoursLeft ?? ''}" /></div>
-        <div class="field"><label>5h Left %</label><input id="${prefix}-5h" type="number" min="0" max="100" step="any" value="${pool.fiveHourLeft ?? ''}" /></div>
-      </div>`;
-  };
-
+  const pct = (cfg.reservePct / 50) * 100;
   return `
-    <section class="drawer${drawerOpen ? ' open' : ''}" id="settings-drawer">
-      <div class="drawer-section-title">Quick Update · Gemini</div>
-      ${snapshotFields('g', 'gemini')}
-
-      <div class="drawer-section-title">Quick Update · Claude &amp; GPT</div>
-      ${snapshotFields('c', 'claude')}
-
-      <div class="drawer-section-title">Schedule &amp; Reserve</div>
-      <div class="drawer-grid">
-        <div class="field"><label>Work Start (0-23)</label><input id="cfg-start" type="number" min="0" max="23" value="${cfg.workStartHour}" /></div>
-        <div class="field"><label>Work End (1-24)</label><input id="cfg-end" type="number" min="1" max="24" value="${cfg.workEndHour}" /></div>
-        <div class="field"><label>Reserve %</label><input id="cfg-reserve" type="number" min="0" max="50" value="${cfg.reservePct}" /></div>
-        <div class="field"><label>Holidays (YYYY-MM-DD, ...)</label><input id="cfg-holidays" type="text" value="${cfg.holidays.join(', ')}" /></div>
-      </div>
-
-      <div class="drawer-actions">
-        <button class="btn-secondary" id="drawer-cancel" type="button">Cancel</button>
-        <button class="btn-primary" id="drawer-save" type="button" ${isSaving ? 'disabled' : ''}>${isSaving ? 'Saving…' : 'Save'}</button>
+    <section class="drawer reserve-drawer${drawerOpen ? ' open' : ''}" id="settings-drawer">
+      <div class="reserve-control">
+        <span class="reserve-label">Reserve</span>
+        <input id="cfg-reserve" class="reserve-slider" type="range" min="0" max="50" step="1" value="${cfg.reservePct}" style="--pct: ${pct}%;" aria-label="Weekly limit reserve percentage" />
+        <span class="reserve-value" id="cfg-reserve-val">${cfg.reservePct}%</span>
       </div>
     </section>
   `;
@@ -208,9 +220,6 @@ function render() {
         <div class="workdays-group" role="group" aria-label="Work Days">
           ${workDayPillsHtml}
         </div>
-        <button class="prorate-pill${config.prorateToday ? ' active' : ''}" id="prorate-toggle" type="button">
-          ${config.prorateToday ? 'Pro-rate' : 'Full'}
-        </button>
       </div>
       <div class="controls-right">
         <button class="icon-btn${isRefreshing ? ' spinning' : ''}" id="refresh-toggle" type="button" title="Refresh Quota" aria-label="Refresh Quota">
@@ -219,12 +228,15 @@ function render() {
         <button class="icon-btn${floatingOpen ? ' active' : ''}" id="floating-toggle" type="button" title="Toggle Floating Widget" aria-label="Toggle Floating Widget">
           ${FLOATING_SVG}
         </button>
-        <button class="icon-btn${drawerOpen ? ' active' : ''}" id="settings-toggle" type="button" title="Update Snapshot &amp; Settings" aria-label="Update Snapshot &amp; Settings">
+        <button class="icon-btn${drawerOpen ? ' active' : ''}" id="settings-toggle" type="button" title="Weekly Reserve Setting" aria-label="Weekly Reserve Setting">
           ${SETTINGS_SVG}
         </button>
       </div>
     </div>
+    ${renderDrawer(payload)}
     ${floatingNotice ? `<div class="floating-notice">${floatingNotice}</div>` : ''}
+
+    ${renderContextCard(current.context, { detailsOpen: contextDetailsOpen })}
 
     <div class="cards-grid">
       ${renderPoolCard('gemini', payload.pools.gemini, timelines.gemini, colorMode, payload)}
@@ -232,10 +244,8 @@ function render() {
       ${current.dedicatedPools.map((pool) => renderDedicatedPool(pool, current, colorMode)).join('')}
     </div>
 
-    ${renderDrawer(payload)}
-
     <div class="global-summary-strip">
-      <span>Hours: ${formatHour(config.workStartHour)}–${formatHour(config.workEndHour)} · Reserve: ${config.reservePct}%</span>
+      <span>Reserve: ${config.reservePct}%</span>
       <div class="controls-right">
         <button class="icon-btn${isRefreshing ? ' spinning' : ''}" id="refresh-toggle-bottom" type="button" title="Refresh Quota" aria-label="Refresh Quota">
           ${REFRESH_SVG}
@@ -243,7 +253,7 @@ function render() {
         <button class="icon-btn${floatingOpen ? ' active' : ''}" id="floating-toggle-bottom" type="button" title="Toggle Floating Widget" aria-label="Toggle Floating Widget">
           ${FLOATING_SVG}
         </button>
-        <button class="icon-btn${drawerOpen ? ' active' : ''}" id="settings-toggle-bottom" type="button" title="Update Snapshot &amp; Settings" aria-label="Update Snapshot &amp; Settings">
+        <button class="icon-btn${drawerOpen ? ' active' : ''}" id="settings-toggle-bottom" type="button" title="Weekly Reserve Setting" aria-label="Weekly Reserve Setting">
           ${SETTINGS_SVG}
         </button>
       </div>
@@ -263,6 +273,14 @@ function bindEvents() {
     });
   });
 
+  root.querySelectorAll<HTMLButtonElement>('[data-toggle-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!payload) return;
+      const next: ColorMode = payload.config.colorMode === 'remaining' ? 'used' : 'remaining';
+      void saveConfigPatch({ colorMode: next });
+    });
+  });
+
   root.querySelectorAll<HTMLButtonElement>('[data-dow]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!payload) return;
@@ -274,11 +292,6 @@ function bindEvents() {
       if (next.length === 0) return;
       void saveConfigPatch({ workDays: next });
     });
-  });
-
-  root.querySelector('#prorate-toggle')?.addEventListener('click', () => {
-    if (!payload) return;
-    void saveConfigPatch({ prorateToday: !payload.config.prorateToday });
   });
 
   const toggleDrawer = () => {
@@ -297,80 +310,25 @@ function bindEvents() {
   root.querySelector('#floating-toggle-bottom')?.addEventListener('click', triggerFloating);
   root.querySelector('#settings-toggle')?.addEventListener('click', toggleDrawer);
   root.querySelector('#settings-toggle-bottom')?.addEventListener('click', toggleDrawer);
-  root.querySelector('#drawer-cancel')?.addEventListener('click', () => {
-    drawerOpen = false;
-    render();
+
+  const reserveSlider = root.querySelector<HTMLInputElement>('#cfg-reserve');
+  const reserveVal = root.querySelector<HTMLElement>('#cfg-reserve-val');
+  reserveSlider?.addEventListener('input', () => {
+    const val = Number(reserveSlider.value);
+    if (reserveVal) reserveVal.textContent = `${val}%`;
+    reserveSlider.style.setProperty('--pct', `${(val / 50) * 100}%`);
+  });
+  reserveSlider?.addEventListener('change', () => {
+    const value = Number(reserveSlider.value);
+    if (Number.isFinite(value)) {
+      void saveConfigPatch({ reservePct: value });
+    }
   });
 
-  root.querySelector('#drawer-save')?.addEventListener('click', async () => {
-    if (!payload || isSaving) return;
-
-    const num = (id: string, fallback: number) => {
-      const el = root.querySelector<HTMLInputElement>(`#${id}`);
-      const v = el ? Number(el.value) : NaN;
-      return Number.isFinite(v) ? v : fallback;
-    };
-    const str = (id: string) => {
-      const el = root.querySelector<HTMLInputElement>(`#${id}`);
-      return el ? el.value : '';
-    };
-
-    const snapshot = (prefix: string) => {
-      const inputs = ['weekly', 'rdays', 'rhours', '5h'].map((suffix) =>
-        root.querySelector<HTMLInputElement>(`#${prefix}-${suffix}`)!);
-      if (!inputs.some((input) => input.value !== input.defaultValue)) return undefined;
-      if (inputs.some((input) => input.value.trim() === '' || !input.validity.valid)) {
-        throw new Error('Fill in all four valid values for each changed snapshot.');
-      }
-      const [weeklyLeft, resetDays, resetHours, fiveHourLeft] = inputs.map((input) => Number(input.value));
-      return { weeklyLeft, resetDays, resetHours, fiveHourLeft };
-    };
-    let gemini: ReturnType<typeof snapshot>;
-    let claude: ReturnType<typeof snapshot>;
-    try {
-      gemini = snapshot('g');
-      claude = snapshot('c');
-    } catch (error) {
-      window.alert((error as Error).message);
-      return;
-    }
-
-    const workStartHour = num('cfg-start', payload.config.workStartHour);
-    const workEndHour = num('cfg-end', payload.config.workEndHour);
-    const reservePct = num('cfg-reserve', payload.config.reservePct);
-    const holidays = str('cfg-holidays')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    isSaving = true;
-    render();
-
-    try {
-      const res = await app.callServerTool({
-        name: 'save_config',
-        arguments: {
-          ...payload.config,
-          workStartHour,
-          workEndHour,
-          reservePct,
-          holidays,
-          ...(gemini ? { gemini } : {}),
-          ...(claude ? { claude } : {}),
-        },
-      });
-
-      const sc = res?.structuredContent as StructuredGaugePayload | undefined;
-      if (sc && sc.timelines && sc.config) {
-        payload = sc;
-      }
-      drawerOpen = false;
-    } catch (err) {
-      console.error('Failed to save drawer updates:', err);
-    } finally {
-      isSaving = false;
-      render();
-    }
+  root.querySelectorAll<HTMLDetailsElement>('.context-details').forEach((details) => {
+    details.addEventListener('toggle', () => {
+      contextDetailsOpen = details.open;
+    });
   });
 }
 

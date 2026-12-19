@@ -172,6 +172,7 @@ describe('agy-usage-gauge MCP server', () => {
         closest(): FakeElement { return this; }
         getClientRects() { return [this.rect]; }
         addEventListener(): void {}
+        querySelectorAll(): FakeElement[] { return []; }
         append(...children: FakeElement[]): void {
           for (const child of children) child.isConnected = true;
         }
@@ -226,7 +227,6 @@ describe('agy-usage-gauge MCP server', () => {
       assert.ok(content.innerHTML.includes('Cached'));
       assert.ok(content.innerHTML.includes('Claude & GPT'));
       overlay.update({ ...payload, source: 'partial', freshBuckets: { gemini: ['weekly'] } });
-      assert.ok(content.innerHTML.includes('Live'));
       assert.match(content.innerHTML, /52% · Cached/);
       assert.ok(content.innerHTML.includes('<span class="tl-dot today"></span>Now</span>'));
       assert.ok(content.innerHTML.includes('title="Now 12:00"'));
@@ -235,7 +235,7 @@ describe('agy-usage-gauge MCP server', () => {
       overlay.heartbeat();
       tick();
       assert.ok(content.innerHTML.includes('title="Now 12:01"'));
-      assert.ok(content.innerHTML.includes('Live'));
+      assert.match(content.innerHTML, /52% · Cached/);
       const after = content.innerHTML.match(/class="time-tick today" style="left: ([\d.]+)%/);
       assert.ok(before && after && Number(after[1]) < Number(before[1]));
       const host = elements.find((element) => element.style.top !== undefined);
@@ -351,7 +351,7 @@ describe('agy-usage-gauge MCP server', () => {
     const byName = new Map(tools.map((t) => [t.name, t]));
     assert.deepEqual(
       [...byName.keys()].sort(),
-      ['get_usage_state', 'open_usage_gauge', 'save_config', 'update_usage_snapshot'],
+      ['get_usage_state', 'open_usage_gauge', 'save_config', 'toggle_floating_gauge'],
     );
 
     const openTool = byName.get('open_usage_gauge')!;
@@ -373,6 +373,9 @@ describe('agy-usage-gauge MCP server', () => {
     const getTool = byName.get('get_usage_state')!;
     assert.deepEqual((getTool._meta?.ui as { visibility?: string[] })?.visibility, ['app']);
 
+    const floatingTool = byName.get('toggle_floating_gauge')!;
+    assert.deepEqual((floatingTool._meta?.ui as { visibility?: string[] })?.visibility, ['app']);
+
     const readRes = await client.request('resources/read', { uri: 'ui://usage-gauge/app.html' });
     const contents = (readRes.result?.contents ?? []) as Array<{
       uri: string;
@@ -390,32 +393,18 @@ describe('agy-usage-gauge MCP server', () => {
     assert.ok(openRes.result?.structuredContent, 'open_usage_gauge should return structuredContent');
     assert.match(JSON.stringify(openRes.result?.content), /Weekly: unavailable/);
 
-    const updateRes = await client.request('tools/call', {
-      name: 'update_usage_snapshot',
-      arguments: {
-        gemini: { weeklyLeft: 72, resetDays: 2, resetHours: 5, fiveHourLeft: 95 },
-      },
-    });
-    const updateSc = updateRes.result?.structuredContent as {
-      timelines: { gemini: { pool: { weeklyLeft: number; fiveHourLeft: number } } };
-    };
-    assert.equal(updateSc.timelines.gemini.pool.weeklyLeft, 72);
-    assert.equal(updateSc.timelines.gemini.pool.fiveHourLeft, 95);
-    assert.match(JSON.stringify(updateRes.result?.content), /72% left \(cached, captured/);
-
     const saveRes = await client.request('tools/call', {
       name: 'save_config',
       arguments: {
         reservePct: 15,
         colorMode: 'used',
-        gemini: { weeklyLeft: 72, resetDays: 2, resetHours: 5, fiveHourLeft: 95 },
       },
     });
     const saveSc = saveRes.result?.structuredContent as {
-      timelines: { gemini: { pool: { weeklyLeft: number; fiveHourLeft: number } } };
+      config: { reservePct: number; colorMode: string };
     };
-    assert.equal(saveSc.timelines.gemini.pool.weeklyLeft, 72);
-    assert.equal(saveSc.timelines.gemini.pool.fiveHourLeft, 95);
+    assert.equal(saveSc.config.reservePct, 15);
+    assert.equal(saveSc.config.colorMode, 'used');
 
     const stateRes = await client.request('tools/call', {
       name: 'get_usage_state',

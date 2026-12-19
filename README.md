@@ -4,9 +4,10 @@
 
 # Antigravity Usage Gauge (`agy-usage-gauge`)
 
-Track **Gemini** and **Claude & GPT** weekly quota pacing, working-day budgets, and 5-hour limits in a terminal, inside Antigravity, or as an always-on-top floating widget. These are shared quota buckets, not individual models' token counts.
+Track **Gemini** and **Claude & GPT** weekly quota pacing, live **5-hour reset countdowns**, and active model **Context (`CTX`)** usage in a terminal, inside Antigravity, or as an always-on-top floating widget. Quota bars track shared quota buckets, while the CTX card tracks the active conversation's live context window.
 
 ![Antigravity Plugin](https://img.shields.io/badge/Antigravity-Plugin-8b7cf6?style=flat-square)
+![Version](https://img.shields.io/badge/Version-0.2.0-a78bfa?style=flat-square)
 ![MCP App](https://img.shields.io/badge/MCP-App-60a5fa?style=flat-square)
 ![Tauri v2](https://img.shields.io/badge/Tauri-v2-f97316?style=flat-square&logo=tauri&logoColor=white)
 ![Node >= 22](https://img.shields.io/badge/Node-%3E%3D22-34d399?style=flat-square&logo=node.js&logoColor=white)
@@ -14,6 +15,14 @@ Track **Gemini** and **Claude & GPT** weekly quota pacing, working-day budgets, 
 ![macOS](https://img.shields.io/badge/macOS-Floating%20Overlay-1f2937?style=flat-square&logo=apple&logoColor=white)
 
 </div>
+
+## What's New in v0.2.0
+
+- **Live Context (`CTX`) & Active Model Card**: Displays the active Antigravity model (with 10 dedicated model icons and color-matched ring palettes), context usage percentage and `used / limit` ratio, 4-segment breakdown (**Conversation Messages**, **Agent Replies**, **Tool Calls**, **System & Extensions**), cache hit rate, compaction savings, and a collapsible **Details** section (`skills`, `MCP` count, session cache rate, and top 5 tools). Reads local transcripts and read-only SQLite metadata with zero extra runtime dependencies.
+- **5-Hour Live Countdown & Exhausted State**: Live ticking `5h` reset timer next to the 5-hour bar; exhausted `0%` limits display a muted grey bar, `—`, and clock `—`.
+- **Critical Warnings & Quick Toggle**: Turns red when quota drops below `10%` remaining (`> 90%` used) or context reaches `>= 90%`. Click the `% left` / `% used` readout on any card to toggle modes.
+- **Streamlined Settings & Toolbar**: Settings drawer simplified to work days and a sleek weekly **Reserve** slider (`0–50%`, default `0%`). Expanded floating toolbar cleaned up (`⋮⋮` drag grip, `^`, `Remain | Used`, `↻`, `⚙`, pin `Agy`/`All`, `×`).
+- **Minimal MCP Context Footprint**: Only `open_usage_gauge` (empty input schema) is exposed to the model; `save_config`, `get_usage_state`, and `toggle_floating_gauge` are app-only UI tools (`visibility: ['app']`).
 
 ## Screenshots
 
@@ -68,9 +77,8 @@ optionally with `http://` or `https://`) and `ANTIGRAVITY_CSRF_TOKEN` in the ser
 hook environments. Self-signed HTTPS is accepted only for loopback connections.
 
 The gauge shows live, cached, or unavailable status per quota window. Missing windows are
-unavailable, not zero. Manual snapshots remain available in settings. Dedicated Argon
-and Carbon pools reported in the quota summary are displayed separately; pacing is
-currently available only for the shared Gemini and Claude & GPT pools.
+unavailable, not zero. Dedicated Argon and Carbon pools reported in the quota summary are
+displayed separately; pacing is currently available only for the shared Gemini and Claude & GPT pools.
 The interface shows cached data first, then refreshes it in the background. In Remain
 mode, future working days appear on the left; Used mode runs chronologically. Now and
 Reset markers show their local time within each included day. Now advances automatically;
@@ -78,6 +86,10 @@ on excluded dates, both markers are pinned to the nearest working-day boundary.
 Weekly quota fill is scaled to the part of the timeline before reset.
 When multiple Antigravity instances are running, discovery selects a responsive local
 instance; account-specific history isolation is not yet supported.
+
+## Active Context (`CTX`) Card
+
+The CTX card reads the active conversation locally from Antigravity's transcript logs (`transcript_full.jsonl` / `transcript.jsonl`) and read-only SQLite conversation metadata (using Node 22's built-in `node:sqlite`), with fallback to `antigravity_state.pbtxt` and the lightweight `PreInvocation` hook marker (`active-conversation.json`). No prompt text, tool arguments, or tool outputs are persisted by the hook. When expanded, both the Usage Gauge panel and the floating widget poll cached context changes every 5 seconds gated by `etag` (zero extra quota network requests).
 
 ## Surfaces
 
@@ -98,7 +110,7 @@ npm run build:floating
 - **Build**: `npm run build:floating` requires a Rust toolchain (`cargo`) and runs `build:server`, `build:floating:ui`, and `cargo build --release --manifest-path floating/src-tauri/Cargo.toml`.
 - **Terminal launch**: `./bin/usage-gauge-floating` forwards arguments such as `--data_dir=...` to the binary. Set `USAGE_GAUGE_FLOATING_BIN` to override binary discovery.
 - **Usage Gauge pane toggle**: Click the floating toggle button in the **Usage Gauge** pane to open or close the widget via the app-only MCP tool `toggle_floating_gauge`. The launcher tracks the running process in `<dataDir>/floating.pid`.
-- **Controls**: Defaults to the `7d` (weekly) limit in the pill (`7d` / `5h` toggle persisted in local storage), click the pill bar to expand into compact pacing cards (collapse via `^`), switch between **Remain** and **Used** mode, toggle `Agy` / `All` for Antigravity-only (default) vs. all-apps always-on-top mode, and auto-refresh every 60 seconds (loading cached data first on startup).
+- **Controls**: Defaults to the `7d` (weekly) limit in the pill (`7d` / `5h` toggle persisted in local storage), drag by the `⋮⋮` six-dot grip or header bar, click the pill to expand into the **CTX** + pacing cards (collapse via `^`), switch between **Remain** and **Used** (or click `% left` / `% used` on a card), open `⚙` for **Work days** and the weekly **Reserve** slider (`0–50%`, default `0%`), toggle the pin button (`Agy` / `All`) for Antigravity-only (default) vs. all-apps always-on-top mode, and auto-refresh quotas every 60 seconds (plus 5s cached context polling when expanded).
 
 ## Experimental model menu overlay
 

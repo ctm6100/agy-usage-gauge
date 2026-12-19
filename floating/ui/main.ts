@@ -6,14 +6,26 @@ import type {
   PoolSnapshot,
   PoolTimeline,
   StructuredGaugePayload,
+  UsageConfig,
 } from '../../src/core/types.js';
+import { renderContextCard } from '../../src/ui/context-card.js';
 import { CLAUDE_ICON, GEMINI_ICON } from '../../src/ui/icons.js';
 
 const PILL_WIDTH = 348;
 const PILL_HEIGHT = 48;
-const EXPANDED_WIDTH = 360;
+const EXPANDED_WIDTH = 368;
 const AUTO_REFRESH_MS = 60_000;
+const CONTEXT_POLL_MS = 5_000;
 const PILL_WINDOW_STORAGE_KEY = 'agy-floating-pill-window';
+const DAY_PILLS = [
+  { dow: 0, label: 'S' },
+  { dow: 1, label: 'M' },
+  { dow: 2, label: 'T' },
+  { dow: 3, label: 'W' },
+  { dow: 4, label: 'T' },
+  { dow: 5, label: 'F' },
+  { dow: 6, label: 'S' },
+];
 
 interface TauriWindowGlobal {
   __TAURI__?: {
@@ -64,6 +76,8 @@ interface WidgetState {
   expanded: boolean;
   pinMode: PinMode;
   pillWindow: PillWindow;
+  settingsOpen: boolean;
+  contextDetailsOpen: boolean;
   loading: boolean;
   error: string | null;
   colorMode: ColorMode | null;
@@ -74,6 +88,8 @@ const state: WidgetState = {
   expanded: false,
   pinMode: 'antigravity',
   pillWindow: loadSavedPillWindow(),
+  settingsOpen: false,
+  contextDetailsOpen: false,
   loading: true,
   error: null,
   colorMode: null,
@@ -116,20 +132,21 @@ function renderPillBar(
 
   const left = Math.max(0, Math.min(100, Math.round(raw)));
   const pct = isUsed ? 100 - left : left;
+  const colorClass = left < 10 ? `${id} is-critical` : id;
 
   if (pillWindow === '5h') {
     const fills = isUsed
-      ? `<div class="pill-bar-fill ${id}" style="clip-path: inset(0 0 0 ${pct}%);"></div>
+      ? `<div class="pill-bar-fill ${colorClass}" style="clip-path: inset(0 0 0 ${pct}%);"></div>
          <div class="pill-bar-fill used" style="clip-path: inset(0 ${100 - pct}% 0 0);"></div>`
-      : `<div class="pill-bar-fill ${id}" style="clip-path: inset(0 ${100 - pct}% 0 0 round 9999px);"></div>`;
+      : `<div class="pill-bar-fill ${colorClass}" style="clip-path: inset(0 ${100 - pct}% 0 0 round 9999px);"></div>`;
     return `<div class="pill-bar-track">${fills}</div>`;
   }
 
   if (!timeline) {
     const fills = isUsed
-      ? `<div class="pill-bar-fill ${id}" style="clip-path: inset(0 0 0 ${pct}%);"></div>
+      ? `<div class="pill-bar-fill ${colorClass}" style="clip-path: inset(0 0 0 ${pct}%);"></div>
          <div class="pill-bar-fill used" style="clip-path: inset(0 ${100 - pct}% 0 0);"></div>`
-      : `<div class="pill-bar-fill ${id}" style="clip-path: inset(0 ${100 - pct}% 0 0 round 9999px);"></div>`;
+      : `<div class="pill-bar-fill ${colorClass}" style="clip-path: inset(0 ${100 - pct}% 0 0 round 9999px);"></div>`;
     return `<div class="pill-bar-track">${fills}</div>`;
   }
 
@@ -143,9 +160,9 @@ function renderPillBar(
   const quotaBoundary = Math.min(activeEnd, activeStart + (activeWidth * pct) / 100);
 
   const fills = isUsed
-    ? `<div class="pill-bar-fill ${id}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${quotaBoundary}%);"></div>
+    ? `<div class="pill-bar-fill ${colorClass}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${quotaBoundary}%);"></div>
        <div class="pill-bar-fill used" style="clip-path: inset(0 ${100 - quotaBoundary}% 0 0);"></div>`
-    : `<div class="pill-bar-fill ${id}" style="clip-path: inset(0 ${100 - quotaBoundary}% 0 ${resetPosition}% round 9999px);"></div>`;
+    : `<div class="pill-bar-fill ${colorClass}" style="clip-path: inset(0 ${100 - quotaBoundary}% 0 ${resetPosition}% round 9999px);"></div>`;
 
   return `
     <div class="pill-bar-track">
@@ -172,6 +189,43 @@ function bucketStatus(
     (payload.freshBuckets?.[pool.id]?.includes(win) ??
       (!pool.bucketCapturedAt && sharedSource === 'live'));
   return { label: live ? 'Live' : 'Cached', expired };
+}
+
+const CLOCK_SVG =
+  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.4"/></svg>';
+
+function formatFiveHourCountdown(resetAt: string | undefined, nowMs = Date.now()): string | null {
+  if (!resetAt) return null;
+  const targetMs = Date.parse(resetAt);
+  if (!Number.isFinite(targetMs) || targetMs <= nowMs) return null;
+  const totalSec = Math.floor((targetMs - nowMs) / 1000);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+function tickFiveHourTimers() {
+  const nowMs = Date.now();
+  document.querySelectorAll<HTMLElement>('[data-five-hour-reset]').forEach((el) => {
+    const text = formatFiveHourCountdown(el.dataset.fiveHourReset, nowMs);
+    const label = el.querySelector('.five-hour-timer-text');
+    if (text === null) {
+      el.style.display = 'none';
+    } else if (label) {
+      label.textContent = text;
+    }
+  });
+}
+
+function renderFiveHourTimer(resetAt: string | undefined): string {
+  const countdown = formatFiveHourCountdown(resetAt);
+  if (!countdown || !resetAt) {
+    return `<span class="five-hour-timer is-empty">${CLOCK_SVG}<span>—</span></span>`;
+  }
+  return `<span class="five-hour-timer" data-five-hour-reset="${escapeHtml(resetAt)}" title="5h limit resets in ${countdown}">${CLOCK_SVG}<span class="five-hour-timer-text">${countdown}</span></span>`;
 }
 
 function renderPoolCard(
@@ -214,8 +268,11 @@ function renderPoolCard(
 
   const weeklyLeft = Math.max(0, Math.min(100, Math.round(pool.weeklyLeft)));
   const weeklyPct = isUsed ? 100 - weeklyLeft : weeklyLeft;
+  const weeklyCritical = weeklyLeft < 10;
   const fiveHourLeft = Math.max(0, Math.min(100, Math.round(pool.fiveHourLeft ?? 0)));
   const fiveHourPct = isUsed ? 100 - fiveHourLeft : fiveHourLeft;
+  const fiveHourExhausted = weeklyLeft === 0 || pool.fiveHourLeft === 0;
+  const fiveHourCritical = !fiveHourExhausted && pool.fiveHourLeft !== null && fiveHourLeft < 10;
 
   const deltaRounded = Math.round(timeline.delta);
   const deltaSign = deltaRounded >= 0 ? '+' : '';
@@ -236,20 +293,22 @@ function renderPoolCard(
     activeStart + (activeWidth * Math.max(0, Math.min(100, expectedPct))) / 100,
   );
 
+  const fiveHourColorClass = fiveHourCritical ? `${id} is-critical` : id;
   const fiveHourBarsHtml = isUsed
     ? `
-      <div class="five-hour-fill ${id}" style="clip-path: inset(0 0 0 ${fiveHourPct}%);"></div>
+      <div class="five-hour-fill ${fiveHourColorClass}" style="clip-path: inset(0 0 0 ${fiveHourPct}%);"></div>
       <div class="five-hour-fill used" style="clip-path: inset(0 ${100 - fiveHourPct}% 0 0);"></div>
     `
-    : `<div class="five-hour-fill ${id}" style="clip-path: inset(0 ${100 - fiveHourPct}% 0 0 round 9999px);"></div>`;
+    : `<div class="five-hour-fill ${fiveHourColorClass}" style="clip-path: inset(0 ${100 - fiveHourPct}% 0 0 round 9999px);"></div>`;
 
   // Strictly clip weekly bar fill inside active window before reset marker
+  const weeklyColorClass = weeklyCritical ? `${id} is-critical` : id;
   const weeklyBarsHtml = isUsed
     ? `
-      <div class="week-bar-fill ${id}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${quotaBoundary}%);"></div>
+      <div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${quotaBoundary}%);"></div>
       <div class="week-bar-fill used" style="clip-path: inset(0 ${100 - quotaBoundary}% 0 0);"></div>
     `
-    : `<div class="week-bar-fill ${id}" style="clip-path: inset(0 ${100 - quotaBoundary}% 0 ${resetPosition}% round 9999px);"></div>`;
+    : `<div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - quotaBoundary}% 0 ${resetPosition}% round 9999px);"></div>`;
 
   const dividersHtml = timeline.activeDays.map(() => '<div class="week-bar-seg"></div>').join('');
 
@@ -266,17 +325,22 @@ function renderPoolCard(
               <span class="five-hour-label">5h</span>
               ${
                 pool.fiveHourLeft === null
-                  ? '<span class="five-hour-pct">Unavailable</span>'
-                  : `<div class="five-hour-track">${fiveHourBarsHtml}</div>
-                     <span class="five-hour-pct">${fiveHourPct}%</span>`
+                  ? `<span class="five-hour-pct">Unavailable</span><span class="five-hour-timer is-empty">${CLOCK_SVG}<span>—</span></span>`
+                  : fiveHourExhausted
+                    ? `<div class="five-hour-track is-exhausted"></div>
+                       <span class="five-hour-pct is-muted">—</span>
+                       <span class="five-hour-timer is-empty">${CLOCK_SVG}<span>—</span></span>`
+                    : `<div class="five-hour-track">${fiveHourBarsHtml}</div>
+                       <span class="five-hour-pct${fiveHourCritical ? ' is-critical' : ''}">${fiveHourPct}%</span>
+                       ${renderFiveHourTimer(pool.fiveHourResetAt)}`
               }
             </div>
           </div>
         </div>
-        <div class="pool-weekly-stat">
-          <span class="weekly-pct-num">${weeklyPct}%</span>
+        <button type="button" class="pool-weekly-stat" data-toggle-mode title="Click to toggle Remain / Used" aria-label="Click to toggle Remain / Used">
+          <span class="weekly-pct-num${weeklyCritical ? ' is-critical' : ''}">${weeklyPct}%</span>
           <span class="weekly-pct-unit">${isUsed ? 'used' : 'left'}</span>
-        </div>
+        </button>
       </div>
 
       <div class="week-bar-wrap">
@@ -326,6 +390,8 @@ const CHEVRON_UP_SVG =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg>';
 const REFRESH_SVG =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.3-3.55"/><path d="M13.5 2.5v2.75h-2.75"/></svg>';
+const GEAR_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
 const PIN_SVG =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5l4 4-1.7 1.7-1.1-.4-2.5 2.5.4 1.8-1.4 1.4-2.1-2.1-2.6 2.6-.7-.7 2.6-2.6-2.1-2.1 1.4-1.4 1.8.4 2.5-2.5-.4-1.1 1.7-1.7z"/></svg>';
 const CLOSE_SVG =
@@ -335,6 +401,7 @@ const GRIP_SVG =
 
 let lastWindowSize: { width: number; height: number } | null = null;
 let refreshInFlight = false;
+let contextPollInFlight = false;
 
 function requestWindowSize(width: number, height: number) {
   if (lastWindowSize && lastWindowSize.width === width && lastWindowSize.height === height) {
@@ -354,7 +421,7 @@ function syncWindowSize() {
     return;
   }
   requestAnimationFrame(() => {
-    const height = Math.max(140, Math.min(760, Math.ceil(shell.getBoundingClientRect().height)));
+    const height = Math.max(140, Math.min(900, Math.ceil(shell.getBoundingClientRect().height)));
     requestWindowSize(EXPANDED_WIDTH, height);
   });
 }
@@ -376,6 +443,10 @@ function render() {
     const claudeTimeline = state.payload?.timelines.claude;
     const geminiPct = formatPillPct(geminiPool, state.pillWindow, colorMode);
     const claudePct = formatPillPct(claudePool, state.pillWindow, colorMode);
+    const geminiRaw = state.pillWindow === '5h' ? geminiPool?.fiveHourLeft : geminiPool?.weeklyLeft;
+    const claudeRaw = state.pillWindow === '5h' ? claudePool?.fiveHourLeft : claudePool?.weeklyLeft;
+    const geminiCrit = geminiRaw !== null && geminiRaw !== undefined && Math.round(geminiRaw) < 10;
+    const claudeCrit = claudeRaw !== null && claudeRaw !== undefined && Math.round(claudeRaw) < 10;
 
     shell.innerHTML = `
       <span class="pill-drag-grip" data-tauri-drag-region title="Drag widget">${GRIP_SVG}</span>
@@ -385,7 +456,7 @@ function render() {
             <img class="pill-avatar-img" src="${GEMINI_ICON}" alt="Gemini" />
           </span>
           ${renderPillBar('gemini', geminiPool, geminiTimeline, state.pillWindow, colorMode)}
-          <span class="pill-pct">${geminiPct}</span>
+          <span class="pill-pct${geminiCrit ? ' is-critical' : ''}">${geminiPct}</span>
         </span>
         <span class="pill-divider"></span>
         <span class="pill-pool">
@@ -393,7 +464,7 @@ function render() {
             <img class="pill-avatar-img" src="${CLAUDE_ICON}" alt="Claude &amp; GPT" />
           </span>
           ${renderPillBar('claude', claudePool, claudeTimeline, state.pillWindow, colorMode)}
-          <span class="pill-pct">${claudePct}</span>
+          <span class="pill-pct${claudeCrit ? ' is-critical' : ''}">${claudePct}</span>
         </span>
       </button>
       <div class="pill-actions">
@@ -403,12 +474,6 @@ function render() {
     `;
   } else {
     shell.removeAttribute('data-tauri-drag-region');
-    const sourceLabel = state.payload?.source ?? (state.loading ? 'Loading' : 'Ready');
-    const dotClass = state.error
-      ? 'is-error'
-      : sourceLabel === 'live'
-        ? 'is-live'
-        : 'is-cached';
     let bodyHtml = '';
 
     if (state.error && !state.payload) {
@@ -433,34 +498,64 @@ function render() {
       const dedicatedHtml = (state.payload.dedicatedPools ?? [])
         .map((pool) => renderDedicatedPool(pool, state.payload!, colorMode))
         .join('');
+      const contextCardHtml = renderContextCard(state.payload.context, {
+        detailsOpen: state.contextDetailsOpen,
+      });
       const errorNote = state.error
         ? `<div class="status-message is-error">${escapeHtml(state.error)}</div>`
         : '';
-      bodyHtml = `<div class="cards-stack">${errorNote}${geminiCard}${claudeCard}${dedicatedHtml}</div>`;
+      bodyHtml = `<div class="cards-stack">${errorNote}${contextCardHtml}${geminiCard}${claudeCard}${dedicatedHtml}</div>`;
     }
+
+    const workDays = state.payload?.config.workDays ?? [1, 2, 3, 4, 5];
+    const reservePct = state.payload?.config.reservePct ?? 0;
+    const reserveFillPct = (reservePct / 50) * 100;
+    const workDayPillsHtml = DAY_PILLS.map((d) => {
+      const active = workDays.includes(d.dow);
+      return `<button class="day-pill${active ? ' active' : ''}" data-dow="${d.dow}" type="button">${d.label}</button>`;
+    }).join('');
+    const settingsDrawerHtml = state.settingsOpen
+      ? `
+        <section class="settings-drawer" id="settings-drawer">
+          <div class="setting-row">
+            <span class="setting-label">Work days</span>
+            <div class="workdays-group" role="group" aria-label="Work Days">
+              ${workDayPillsHtml}
+            </div>
+          </div>
+          <div class="setting-row">
+            <span class="setting-label">Reserve</span>
+            <div class="reserve-control">
+              <input id="cfg-reserve" class="reserve-slider" type="range" min="0" max="50" step="1" value="${reservePct}" style="--pct: ${reserveFillPct}%;" aria-label="Weekly limit reserve percentage" />
+              <span class="reserve-value" id="cfg-reserve-val">${reservePct}%</span>
+            </div>
+          </div>
+        </section>
+      `
+      : '';
 
     shell.innerHTML = `
       <header class="expanded-header" data-tauri-drag-region>
-        <div class="header-title-wrap">
+        <div class="header-left">
           <span class="header-grip" data-tauri-drag-region title="Drag widget">${GRIP_SVG}</span>
           <button class="icon-btn" id="collapse-btn" title="Collapse">${CHEVRON_UP_SVG}</button>
-          <span class="status-dot ${dotClass}" title="${escapeHtml(sourceLabel)}"></span>
-        </div>
-        <div class="header-controls">
-          <button class="pill-win-btn" id="pill-window-btn" title="Pill limit: ${state.pillWindow === '5h' ? '5h' : 'Weekly'} (click to switch)">${winLabel}</button>
           <div class="segmented-pill" role="group" aria-label="Color mode">
             <button class="segmented-btn${colorMode === 'remaining' ? ' active' : ''}" data-mode="remaining">Remain</button>
             <button class="segmented-btn${colorMode === 'used' ? ' active' : ''}" data-mode="used">Used</button>
           </div>
+        </div>
+        <div class="header-controls">
           <button class="icon-btn${state.loading ? ' spinning' : ''}" id="refresh-btn" title="Refresh">${REFRESH_SVG}</button>
+          <button class="icon-btn${state.settingsOpen ? ' active' : ''}" id="settings-btn" title="Settings">${GEAR_SVG}</button>
           <button class="pin-mode-btn ${state.pinMode === 'antigravity' ? 'is-antigravity' : 'is-all'}" id="pin-btn" title="${
             state.pinMode === 'antigravity'
               ? 'Floating over Antigravity only — click for All apps'
               : 'Floating over all apps — click for Antigravity only'
-          }">${state.pinMode === 'antigravity' ? 'Agy' : 'All'}</button>
+          }">${PIN_SVG}<span>${state.pinMode === 'antigravity' ? 'Agy' : 'All'}</span></button>
           <button class="icon-btn close-btn" id="close-btn" title="Close">${CLOSE_SVG}</button>
         </div>
       </header>
+      ${settingsDrawerHtml}
       ${bodyHtml}
     `;
   }
@@ -470,6 +565,15 @@ function render() {
 }
 
 function bindEvents() {
+  document.querySelectorAll<HTMLElement>('.pill-drag-grip, .header-grip, .expanded-header').forEach((el) => {
+    el.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      if (e.target instanceof Element && e.target.closest('button, input')) return;
+      e.preventDefault();
+      void invokeTauri('start_dragging').catch(() => {});
+    });
+  });
+
   document.getElementById('pill-toggle-btn')?.addEventListener('click', () => {
     state.expanded = true;
     render();
@@ -483,6 +587,11 @@ function bindEvents() {
   document.getElementById('pill-window-btn')?.addEventListener('click', () => {
     state.pillWindow = state.pillWindow === '5h' ? 'weekly' : '5h';
     savePillWindow(state.pillWindow);
+    render();
+  });
+
+  document.getElementById('settings-btn')?.addEventListener('click', () => {
+    state.settingsOpen = !state.settingsOpen;
     render();
   });
 
@@ -500,15 +609,79 @@ function bindEvents() {
     void invokeTauri('close_widget').catch(() => window.close());
   });
 
+  document.querySelectorAll<HTMLButtonElement>('[data-dow]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!state.payload) return;
+      const dow = Number(btn.dataset.dow);
+      const current = state.payload.config.workDays;
+      const next = current.includes(dow)
+        ? current.filter((d) => d !== dow)
+        : [...current, dow].sort((a, b) => a - b);
+      if (next.length === 0) return;
+      void saveConfigPatch({ workDays: next });
+    });
+  });
+
   document.querySelectorAll<HTMLButtonElement>('.segmented-btn[data-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.mode as ColorMode | undefined;
       if (mode === 'remaining' || mode === 'used') {
-        state.colorMode = mode;
-        render();
+        void saveConfigPatch({ colorMode: mode });
       }
     });
   });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-toggle-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const current = state.colorMode ?? state.payload?.config.colorMode ?? 'remaining';
+      const next: ColorMode = current === 'remaining' ? 'used' : 'remaining';
+      void saveConfigPatch({ colorMode: next });
+    });
+  });
+
+  const reserveSlider = document.getElementById('cfg-reserve') as HTMLInputElement | null;
+  const reserveVal = document.getElementById('cfg-reserve-val');
+  reserveSlider?.addEventListener('input', () => {
+    const val = Number(reserveSlider.value);
+    if (reserveVal) reserveVal.textContent = `${val}%`;
+    reserveSlider.style.setProperty('--pct', `${(val / 50) * 100}%`);
+  });
+  reserveSlider?.addEventListener('change', () => {
+    const value = Number(reserveSlider.value);
+    if (Number.isFinite(value)) {
+      void saveConfigPatch({ reservePct: value });
+    }
+  });
+
+  document.querySelectorAll<HTMLDetailsElement>('.context-details').forEach((details) => {
+    details.addEventListener('toggle', () => {
+      state.contextDetailsOpen = details.open;
+      syncWindowSize();
+    });
+  });
+}
+
+async function saveConfigPatch(patch: Partial<UsageConfig>) {
+  if (patch.colorMode) {
+    state.colorMode = patch.colorMode;
+  }
+  if (state.payload) {
+    state.payload = {
+      ...state.payload,
+      config: { ...state.payload.config, ...patch },
+    };
+  }
+  render();
+  try {
+    const updated = await invokeTauri<StructuredGaugePayload>('save_usage_config', { patch });
+    if (updated && updated.timelines && updated.config) {
+      state.payload = updated;
+      state.colorMode = updated.config.colorMode;
+      render();
+    }
+  } catch {
+    // Keep optimistic UI state on transient save errors.
+  }
 }
 
 async function loadCached() {
@@ -551,8 +724,30 @@ async function refresh(manual: boolean) {
   }
 }
 
+async function pollContext() {
+  if (!state.expanded || document.hidden || refreshInFlight || contextPollInFlight || !state.payload) {
+    return;
+  }
+  contextPollInFlight = true;
+  try {
+    const fresh = await invokeTauri<StructuredGaugePayload>('fetch_usage_payload', { cached: true });
+    if (fresh && 'context' in fresh && fresh.context?.etag !== state.payload.context?.etag) {
+      state.payload = { ...state.payload, context: fresh.context ?? null };
+      render();
+    }
+  } catch {
+    // Ignore transient poll errors.
+  } finally {
+    contextPollInFlight = false;
+  }
+}
+
 render();
 void loadCached().then(() => refresh(false));
+setInterval(tickFiveHourTimers, 1_000);
+setInterval(() => {
+  void pollContext();
+}, CONTEXT_POLL_MS);
 setInterval(() => {
   void refresh(false);
 }, AUTO_REFRESH_MS);

@@ -170,6 +170,10 @@ export class UsageStore {
     this.historyPath = path.join(dataDir, 'history.json');
   }
 
+  getDataDir(): string {
+    return this.dataDir;
+  }
+
   getConfig(): UsageConfig {
     const saved = readJsonOrNull<Partial<UsageConfig>>(this.configPath);
     if (!saved) {

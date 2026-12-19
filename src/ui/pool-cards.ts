@@ -3,6 +3,28 @@ import type { ColorMode, DedicatedPoolSnapshot, PoolId, PoolSnapshot, PoolTimeli
 import { CLAUDE_ICON, GEMINI_ICON } from './icons.js';
 
 const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const CLOCK_SVG = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.4"/></svg>`;
+
+export function formatFiveHourCountdown(resetAt: string | undefined, nowMs = Date.now()): string | null {
+  if (!resetAt) return null;
+  const targetMs = Date.parse(resetAt);
+  if (!Number.isFinite(targetMs) || targetMs <= nowMs) return null;
+  const totalSec = Math.floor((targetMs - nowMs) / 1000);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+function renderFiveHourTimer(resetAt: string | undefined): string {
+  const countdown = formatFiveHourCountdown(resetAt);
+  if (!countdown || !resetAt) {
+    return `<span class="five-hour-timer is-empty">${CLOCK_SVG}<span>—</span></span>`;
+  }
+  return `<span class="five-hour-timer" data-five-hour-reset="${resetAt}" title="5h limit resets in ${countdown}">${CLOCK_SVG}<span class="five-hour-timer-text">${countdown}</span></span>`;
+}
 type QuotaStatus = Pick<StructuredGaugePayload, 'now' | 'source' | 'poolSources' | 'freshBuckets'>;
 
 function bucketStatus(pool: PoolSnapshot | DedicatedPoolSnapshot, window: QuotaWindow, payload: QuotaStatus) {
@@ -35,8 +57,11 @@ export function renderPoolCard(id: PoolId, pool: PoolSnapshot, timeline: PoolTim
 
   const weeklyLeft = Math.max(0, Math.min(100, Math.round(pool.weeklyLeft)));
   const weeklyPct = isUsed ? 100 - weeklyLeft : weeklyLeft;
+  const weeklyCritical = weeklyLeft < 10;
   const fiveHourLeft = Math.max(0, Math.min(100, Math.round(pool.fiveHourLeft ?? 0)));
   const fiveHourPct = isUsed ? 100 - fiveHourLeft : fiveHourLeft;
+  const fiveHourExhausted = weeklyLeft === 0 || pool.fiveHourLeft === 0;
+  const fiveHourCritical = !fiveHourExhausted && pool.fiveHourLeft !== null && fiveHourLeft < 10;
 
   const deltaRounded = Math.round(timeline.delta);
   const deltaSign = deltaRounded >= 0 ? '+' : '';
@@ -51,19 +76,21 @@ export function renderPoolCard(id: PoolId, pool: PoolSnapshot, timeline: PoolTim
   const expectedPct = isUsed ? timeline.expectedUsedPct : timeline.expectedRemainingPct;
   const pacePct = Math.min(activeEnd, activeStart + activeWidth * Math.max(0, Math.min(100, expectedPct)) / 100);
 
+  const fiveHourColorClass = fiveHourCritical ? `${id} is-critical` : id;
   const fiveHourBarsHtml = isUsed
     ? `
-      <div class="five-hour-fill ${id}" style="clip-path: inset(0 0 0 ${fiveHourPct}%);"></div>
+      <div class="five-hour-fill ${fiveHourColorClass}" style="clip-path: inset(0 0 0 ${fiveHourPct}%);"></div>
       <div class="five-hour-fill used" style="clip-path: inset(0 ${100 - fiveHourPct}% 0 0);"></div>
     `
-    : `<div class="five-hour-fill ${id}" style="clip-path: inset(0 ${100 - fiveHourPct}% 0 0 round 9999px);"></div>`;
+    : `<div class="five-hour-fill ${fiveHourColorClass}" style="clip-path: inset(0 ${100 - fiveHourPct}% 0 0 round 9999px);"></div>`;
 
+  const weeklyColorClass = weeklyCritical ? `${id} is-critical` : id;
   const weeklyBarsHtml = isUsed
     ? `
-      <div class="week-bar-fill ${id}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${quotaBoundary}%);"></div>
+      <div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${quotaBoundary}%);"></div>
       <div class="week-bar-fill used" style="clip-path: inset(0 ${100 - quotaBoundary}% 0 0);"></div>
     `
-    : `<div class="week-bar-fill ${id}" style="clip-path: inset(0 ${100 - quotaBoundary}% 0 ${resetPosition}% round 9999px);"></div>`;
+    : `<div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - quotaBoundary}% 0 ${resetPosition}% round 9999px);"></div>`;
 
   const displayDays = isUsed ? timeline.activeDays : [...timeline.activeDays].reverse();
   const dayLabelsHtml = displayDays
@@ -88,25 +115,25 @@ export function renderPoolCard(id: PoolId, pool: PoolSnapshot, timeline: PoolTim
             <div class="pool-name">${displayName}</div>
             <div class="five-hour-row">
               <span class="five-hour-label">5h</span>
-              ${pool.fiveHourLeft === null ? '<span class="five-hour-pct">Unavailable</span>' : `<div class="five-hour-track">
-                ${fiveHourBarsHtml}
-              </div>
-              <span class="five-hour-pct" title="${fiveHour.label}${fiveHour.time}">${fiveHourPct}%${fiveHour.label === 'Cached' ? ' · Cached' : ''}</span>`}
+              ${pool.fiveHourLeft === null
+                ? `<span class="five-hour-pct">Unavailable</span><span class="five-hour-timer is-empty">${CLOCK_SVG}<span>—</span></span>`
+                : fiveHourExhausted
+                  ? `<div class="five-hour-track is-exhausted"></div>
+                     <span class="five-hour-pct is-muted">—</span>
+                     <span class="five-hour-timer is-empty">${CLOCK_SVG}<span>—</span></span>`
+                  : `<div class="five-hour-track">${fiveHourBarsHtml}</div>
+                     <span class="five-hour-pct${fiveHourCritical ? ' is-critical' : ''}" title="${fiveHour.label}${fiveHour.time}">${fiveHourPct}%${fiveHour.label === 'Cached' ? ' · Cached' : ''}</span>
+                     ${renderFiveHourTimer(pool.fiveHourResetAt)}`}
             </div>
           </div>
         </div>
-        <div class="pool-weekly-stat">
-          <span class="weekly-pct-num">${weeklyPct}%</span>
+        <button type="button" class="pool-weekly-stat" data-toggle-mode title="Click to toggle Remain / Used" aria-label="Click to toggle Remain / Used">
+          <span class="weekly-pct-num${weeklyCritical ? ' is-critical' : ''}">${weeklyPct}%</span>
           <span class="weekly-pct-unit">${isUsed ? 'used' : 'left'}</span>
-        </div>
+        </button>
       </div>
 
       <div class="weekly-inner-card">
-        <div class="weekly-top-row">
-          <span class="weekly-cycle-text" title="${weekly.label}${weekly.time}">Weekly · ${timeline.segmentCount}d (${timeline.cycleRange}) · ${weekly.label}<span class="sync-time">${weekly.time}</span></span>
-          <span class="flow-hint">${isUsed ? 'Time →' : '← Time'}</span>
-        </div>
-
         <div class="tl-top-track">
           <span class="tl-pill-anchor" style="left: ${todayPosition}%; transform: translateX(-${todayPosition}%);">
             <span class="tl-pill today"><span class="tl-dot today"></span>Now</span>

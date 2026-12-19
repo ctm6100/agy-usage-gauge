@@ -219,7 +219,7 @@ describe('computePoolTimeline', () => {
     const timeline = computePoolTimeline(pool, { ...DEFAULT_CONFIG, workDays: [0, 1, 2, 3, 4, 5, 6] }, now);
     assert.ok(timeline);
     const clip = (html: string) => {
-      const match = html.match(/class="week-bar-fill claude" style="clip-path: inset\(0 ([\d.]+)% 0 ([\d.]+)%/);
+      const match = html.match(/class="week-bar-fill claude(?: is-critical)?" style="clip-path: inset\(0 ([\d.]+)% 0 ([\d.]+)%/);
       assert.ok(match);
       return { left: Number(match[2]), right: 100 - Number(match[1]) };
     };

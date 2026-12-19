@@ -1,17 +1,45 @@
+import path from 'node:path';
+import { createContextEngine } from './context-engine.js';
 import { LocalSnapshotProvider } from './provider.js';
 import { BUCKET_FIELDS, isoTimestamp, POOL_IDS, QUOTA_WINDOWS, quotaPercent } from './quota-buckets.js';
 import { fetchQuota, resolveQuotaSource, type QuotaRefreshOptions } from './quota-source.js';
 import type { UsageStore } from './store.js';
-import type { GaugeSource, PoolId, PoolSnapshot, StructuredGaugePayload } from './types.js';
+import type { ContextSummary, GaugeSource, PoolId, PoolSnapshot, StructuredGaugePayload } from './types.js';
 
 export { fetchLiveQuotaSummary, parseQuotaSummaryResponse, type LiveQuotaOptions } from './quota-source.js';
 
+export type HybridLiveProviderOptions = Omit<QuotaRefreshOptions, 'now'> & {
+  contextReader?: () => ContextSummary | null;
+  disableContext?: boolean;
+};
+
 export class HybridLiveProvider extends LocalSnapshotProvider {
   private readonly liveOptions: Omit<QuotaRefreshOptions, 'now'>;
+  private readonly contextReader: (() => ContextSummary | null) | null;
 
-  constructor(store: UsageStore, liveOptions: Omit<QuotaRefreshOptions, 'now'> = {}) {
+  constructor(store: UsageStore, options: HybridLiveProviderOptions = {}) {
     super(store);
+    const { contextReader, disableContext, ...liveOptions } = options;
     this.liveOptions = { ...liveOptions, source: liveOptions.source ?? resolveQuotaSource() };
+    if (disableContext) {
+      this.contextReader = null;
+    } else if (contextReader) {
+      this.contextReader = contextReader;
+    } else {
+      const engine = createContextEngine({
+        activeConversationPath: path.join(store.getDataDir(), 'active-conversation.json'),
+      });
+      this.contextReader = () => engine.readCurrent();
+    }
+  }
+
+  private readContext(): ContextSummary | null {
+    if (!this.contextReader) return null;
+    try {
+      return this.contextReader();
+    } catch {
+      return null;
+    }
   }
 
   getCachedPayload(now = new Date()): StructuredGaugePayload {
@@ -22,7 +50,12 @@ export class HybridLiveProvider extends LocalSnapshotProvider {
     } as const;
     const hasData = POOL_IDS.some((id) => poolSources[id] === 'cached') ||
       payload.dedicatedPools.some((pool) => pool.capturedAt);
-    return { ...payload, source: hasData ? 'cached' : 'unavailable', poolSources };
+    return {
+      ...payload,
+      source: hasData ? 'cached' : 'unavailable',
+      poolSources,
+      context: this.readContext(),
+    };
   }
 
   async refreshFromLive(now = new Date()): Promise<StructuredGaugePayload> {

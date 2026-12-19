@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  resolveHookAppDataDir,
+  writeActiveConversationRecord,
+  type HookPayloadLike,
+} from '../core/context-engine.js';
 import { resolveDataDir } from '../core/data-dir.js';
 import { POOL_IDS, QUOTA_WINDOWS } from '../core/quota-buckets.js';
 import {
@@ -107,34 +112,76 @@ function parseCliFlags(argv: string[]): { force: boolean; debounceMs?: number } 
   return { force, debounceMs };
 }
 
+function recordActiveConversationFromHook(dataDir: string, parsed: HookPayloadLike): void {
+  const rawId = parsed.conversationId ?? parsed.conversation_id;
+  if (typeof rawId !== 'string' || !rawId.trim()) return;
+  const conversationId = rawId.trim();
+  const rootId = parsed.rootConversationId ?? parsed.root_conversation_id;
+  const parentId = parsed.parentConversationId ?? parsed.parent_conversation_id;
+  const isChild = Boolean(
+    parentId ||
+    parsed.isSubagent === true ||
+    (typeof rootId === 'string' && rootId && rootId !== conversationId),
+  );
+  if (isChild) return;
+
+  const appDataDir = resolveHookAppDataDir(parsed) ?? undefined;
+  const modelName =
+    typeof parsed.modelName === 'string' && parsed.modelName.trim()
+      ? parsed.modelName.trim()
+      : undefined;
+
+  writeActiveConversationRecord(path.join(dataDir, 'active-conversation.json'), {
+    conversationId,
+    ...(appDataDir ? { appDataDir } : {}),
+    ...(modelName ? { modelName } : {}),
+    updatedAt: Date.now(),
+  });
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   let hookEventName = '';
+  let parsedPayload: HookPayloadLike | null = null;
 
   try {
     const rawStdin = (await readStdinWithTimeout()).trim();
     if (rawStdin) {
-      const parsed = JSON.parse(rawStdin) as { hookEventName?: unknown };
-      if (typeof parsed?.hookEventName === 'string') {
-        hookEventName = parsed.hookEventName;
+      const parsed = JSON.parse(rawStdin) as HookPayloadLike;
+      if (parsed && typeof parsed === 'object') {
+        parsedPayload = parsed;
+        if (typeof parsed.hookEventName === 'string') {
+          hookEventName = parsed.hookEventName;
+        }
       }
     }
   } catch {
     // Fail open on malformed stdin
   }
 
-  try {
-    const dataDir = resolveHookDataDir(argv);
-    const flags = parseCliFlags(argv);
-    await runSyncHook({
-      dataDir,
-      force: flags.force,
-      debounceMs: flags.debounceMs,
-    });
-  } catch (error) {
-    // Fail open: never block agent lifecycle.
-    const message = error instanceof QuotaSourceConfigError ? error.message : 'Quota sync failed.';
-    process.stderr.write(`[agy-usage-gauge] ${message}\n`);
+  const dataDir = resolveHookDataDir(argv);
+
+  if (parsedPayload) {
+    try {
+      recordActiveConversationFromHook(dataDir, parsedPayload);
+    } catch {
+      // Fail open: never block agent lifecycle.
+    }
+  }
+
+  if (hookEventName !== 'PreInvocation') {
+    try {
+      const flags = parseCliFlags(argv);
+      await runSyncHook({
+        dataDir,
+        force: flags.force,
+        debounceMs: flags.debounceMs,
+      });
+    } catch (error) {
+      // Fail open: never block agent lifecycle.
+      const message = error instanceof QuotaSourceConfigError ? error.message : 'Quota sync failed.';
+      process.stderr.write(`[agy-usage-gauge] ${message}\n`);
+    }
   }
 
   if (hookEventName === 'Stop') {

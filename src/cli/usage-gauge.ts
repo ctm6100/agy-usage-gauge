@@ -3,14 +3,30 @@ import { HybridLiveProvider } from '../core/live-provider.js';
 import { QuotaSourceConfigError, resolveQuotaSource } from '../core/quota-source.js';
 import { formatQuotaSummary } from '../core/quota-summary.js';
 import { UsageStore } from '../core/store.js';
+import type { UsageConfig } from '../core/types.js';
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const jsonOutput = argv.includes('--json');
   const cachedOnly = argv.includes('--cached');
+  const saveConfigArg = argv.find((arg) => arg.startsWith('--save-config='));
   const source = resolveQuotaSource();
   const dataDir = resolveDataDir(argv);
   const provider = new HybridLiveProvider(new UsageStore(dataDir), { source });
+
+  if (saveConfigArg) {
+    const raw = saveConfigArg.slice('--save-config='.length);
+    const parsed = JSON.parse(raw) as Partial<UsageConfig>;
+    const patch: Partial<UsageConfig> = {};
+    if (Array.isArray(parsed.workDays)) patch.workDays = parsed.workDays;
+    if (parsed.colorMode === 'remaining' || parsed.colorMode === 'used') patch.colorMode = parsed.colorMode;
+    if (typeof parsed.reservePct === 'number' && Number.isFinite(parsed.reservePct)) patch.reservePct = parsed.reservePct;
+    if (typeof parsed.prorateToday === 'boolean') patch.prorateToday = parsed.prorateToday;
+    provider.saveConfig(patch);
+    process.stdout.write(`${JSON.stringify(provider.getCachedPayload())}\n`);
+    return;
+  }
+
   const payload = cachedOnly ? provider.getCachedPayload() : await provider.refreshFromLive();
   if (jsonOutput) {
     process.stdout.write(`${JSON.stringify(payload)}\n`);

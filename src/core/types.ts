@@ -105,6 +105,41 @@ export interface HistoryEntry {
 
 export type GaugeSource = 'live' | 'partial' | 'cached' | 'unavailable';
 
+export type ContextBucketKey = 'messages' | 'replies' | 'tools' | 'system';
+
+export interface ContextBucket {
+  tokens: number;
+  pct: number;
+}
+
+export interface ContextToolEntry {
+  name: string;
+  tokens: number;
+}
+
+export interface ContextSummary {
+  conversationId: string | null;
+  available: boolean;
+  isEmpty: boolean;
+  updatedAt: number;
+  usedTokens: number;
+  contextLimit: number;
+  usedPct: number;
+  freeTokens: number;
+  model: string;
+  modelLabel: string;
+  cacheHitRate: number;
+  cacheReadTokens: number;
+  sessionCacheRate: number;
+  compactionCount: number;
+  compactionSavedTokens: number;
+  buckets: Record<ContextBucketKey, ContextBucket>;
+  topTools: ContextToolEntry[];
+  skillsCount: number;
+  mcpCount: number;
+  etag: string;
+}
+
 export interface StructuredGaugePayload {
   now: string;
   config: UsageConfig;
@@ -116,4 +151,5 @@ export interface StructuredGaugePayload {
   poolSources?: Record<PoolId, GaugeSource>;
   lastSyncedAt?: string;
   freshBuckets?: Partial<Record<PoolId | DedicatedPoolSnapshot['id'], QuotaWindow[]>>;
+  context?: ContextSummary | null;
 }
