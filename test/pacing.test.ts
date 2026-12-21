@@ -260,4 +260,27 @@ describe('computePoolTimeline', () => {
     assert.ok(weekdaysOnly);
     assert.deepEqual(weekdaysOnly.activeDays.map((d) => d.label.slice(0, 3)), ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
   });
+
+  it('renders full iOS card when weekly resetAt is missing on a fresh 100% pool', () => {
+    const now = new Date(2026, 11, 21, 19, 56);
+    const pool = {
+      id: 'claude' as const,
+      name: 'Claude & GPT',
+      weeklyLeft: 100,
+      resetAt: null,
+      fiveHourLeft: 100,
+      capturedAt: now.toISOString(),
+    };
+    const html = renderPoolCard('claude', pool, null, 'remaining', {
+      now: now.toISOString(),
+      source: 'live',
+      poolSources: { gemini: 'live', claude: 'live' },
+    });
+    assert.ok(html.includes('avatar-ring claude'));
+    assert.ok(html.includes('five-hour-track'));
+    assert.ok(html.includes('weekly-pct-num">100%'));
+    assert.ok(html.includes('week-bar-fill claude'));
+    assert.ok(html.includes('Ready · starts on first use'));
+    assert.ok(!html.includes('Reset unavailable'));
+  });
 });

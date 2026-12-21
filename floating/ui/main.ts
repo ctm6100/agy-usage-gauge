@@ -241,51 +241,16 @@ function renderPoolCard(
   const weekly = bucketStatus(pool, 'weekly', payload);
   const fiveHour = bucketStatus(pool, 'fiveHour', payload);
 
-  if (!timeline || pool.weeklyLeft === null || weekly.expired) {
-    const format = (value: number | null) =>
-      value === null
-        ? 'unavailable'
-        : `${Math.round(isUsed ? 100 - value : value)}% ${isUsed ? 'used' : 'left'}`;
-    return `
-      <article class="pool-card">
-        <div class="pool-header">
-          <div class="pool-identity">
-            <div class="avatar-ring ${id}">
-              <img class="avatar-img" src="${icon}" alt="${displayName}" />
-            </div>
-            <div class="pool-title-col">
-              <div class="pool-name">${displayName}</div>
-              <div class="pool-fallback">
-                <span>Weekly ${format(pool.weeklyLeft)} · ${weekly.label}${weekly.expired ? ' · Reset passed' : ' · Reset unavailable'}</span>
-                <span>5h ${format(pool.fiveHourLeft)}${pool.fiveHourLeft === null ? '' : ` · ${fiveHour.label}`}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </article>
-    `;
-  }
-
-  const weeklyLeft = Math.max(0, Math.min(100, Math.round(pool.weeklyLeft)));
+  const hasTimeline = Boolean(timeline && pool.weeklyLeft !== null && !weekly.expired);
+  const hasWeeklyPct = pool.weeklyLeft !== null && !weekly.expired;
+  const weeklyLeft =
+    pool.weeklyLeft === null ? 0 : Math.max(0, Math.min(100, Math.round(pool.weeklyLeft)));
   const weeklyPct = isUsed ? 100 - weeklyLeft : weeklyLeft;
-  const weeklyCritical = weeklyLeft < 10;
+  const weeklyCritical = hasWeeklyPct && weeklyLeft < 10;
   const fiveHourLeft = Math.max(0, Math.min(100, Math.round(pool.fiveHourLeft ?? 0)));
   const fiveHourPct = isUsed ? 100 - fiveHourLeft : fiveHourLeft;
-  const fiveHourExhausted = weeklyLeft === 0 || pool.fiveHourLeft === 0;
+  const fiveHourExhausted = (hasWeeklyPct && weeklyLeft === 0) || pool.fiveHourLeft === 0;
   const fiveHourCritical = !fiveHourExhausted && pool.fiveHourLeft !== null && fiveHourLeft < 10;
-
-  const deltaRounded = Math.round(timeline.delta);
-  const deltaSign = deltaRounded >= 0 ? '+' : '';
-  const deltaClass = deltaRounded >= 0 ? 'positive' : 'negative';
-
-  const todayPosition = Math.max(0, Math.min(100, timeline.todayPositionPct));
-  const resetPosition = Math.max(0, Math.min(100, timeline.resetPositionPct));
-  const usedFraction = (100 - weeklyLeft) / 100;
-  const usedBoundary = Math.min(resetPosition, resetPosition * usedFraction);
-  const pacePct = Math.min(
-    resetPosition,
-    (resetPosition * Math.max(0, Math.min(100, timeline.expectedUsedPct))) / 100,
-  );
 
   const fiveHourColorClass = fiveHourCritical ? `${id} is-critical` : id;
   const fiveHourBarsHtml = isUsed
@@ -295,16 +260,86 @@ function renderPoolCard(
     `
     : `<div class="five-hour-fill ${fiveHourColorClass}" style="clip-path: inset(0 ${100 - fiveHourPct}% 0 0 round 9999px);"></div>`;
 
-  // Strictly clip weekly bar fill inside active window before reset marker
   const weeklyColorClass = weeklyCritical ? `${id} is-critical` : id;
-  const weeklyBarsHtml = isUsed
-    ? `
-      <div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${usedBoundary}%);"></div>
-      <div class="week-bar-fill used" style="clip-path: inset(0 ${100 - usedBoundary}% 0 0);"></div>
-    `
-    : `<div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${usedBoundary}% round 9999px);"></div>`;
 
-  const dividersHtml = timeline.activeDays.map(() => '<div class="week-bar-seg"></div>').join('');
+  let weeklySectionHtml: string;
+  if (hasTimeline && timeline) {
+    const deltaRounded = Math.round(timeline.delta);
+    const deltaSign = deltaRounded >= 0 ? '+' : '';
+    const deltaClass = deltaRounded >= 0 ? 'positive' : 'negative';
+
+    const todayPosition = Math.max(0, Math.min(100, timeline.todayPositionPct));
+    const resetPosition = Math.max(0, Math.min(100, timeline.resetPositionPct));
+    const usedFraction = (100 - weeklyLeft) / 100;
+    const usedBoundary = Math.min(resetPosition, resetPosition * usedFraction);
+    const pacePct = Math.min(
+      resetPosition,
+      (resetPosition * Math.max(0, Math.min(100, timeline.expectedUsedPct))) / 100,
+    );
+
+    // Strictly clip weekly bar fill inside active window before reset marker
+    const weeklyBarsHtml = isUsed
+      ? `
+        <div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${usedBoundary}%);"></div>
+        <div class="week-bar-fill used" style="clip-path: inset(0 ${100 - usedBoundary}% 0 0);"></div>
+      `
+      : `<div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${usedBoundary}% round 9999px);"></div>`;
+
+    const dividersHtml = timeline.activeDays.map(() => '<div class="week-bar-seg"></div>').join('');
+
+    weeklySectionHtml = `
+      <div class="week-bar-wrap">
+        <div class="week-bar-track">
+          ${weeklyBarsHtml}
+        </div>
+        <div class="week-bar-dividers">${dividersHtml}</div>
+        <div class="pace-tick" style="left: ${pacePct}%;"></div>
+        <div class="time-tick today" style="left: ${todayPosition}%;" title="Now ${escapeHtml(timeline.todayText)}"></div>
+        <div class="time-tick reset" style="left: ${resetPosition}%;" title="Reset ${escapeHtml(timeline.resetText)}"></div>
+      </div>
+
+      <div class="weekly-bottom-row">
+        <span class="weekly-reset-text">Resets in ${timeline.resetDaysLeft}d ${timeline.resetHoursLeft}h</span>
+        <span class="today-badge ${deltaClass}">Today ${deltaSign}${deltaRounded}%</span>
+      </div>
+    `;
+  } else if (hasWeeklyPct) {
+    const usedBoundary = 100 - weeklyLeft;
+    const weeklyBarsHtml = isUsed
+      ? `
+        <div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 0 0 ${usedBoundary}%);"></div>
+        <div class="week-bar-fill used" style="clip-path: inset(0 ${weeklyLeft}% 0 0);"></div>
+      `
+      : `<div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 0 0 ${usedBoundary}% round 9999px);"></div>`;
+    const statusText = weeklyLeft >= 100 ? 'Ready · starts on first use' : 'Reset time unavailable';
+    const badgeClass = weeklyLeft >= 100 ? 'positive' : 'negative';
+    const badgeText = weeklyLeft >= 100 ? 'Full' : weekly.label;
+
+    weeklySectionHtml = `
+      <div class="week-bar-wrap">
+        <div class="week-bar-track">
+          ${weeklyBarsHtml}
+        </div>
+      </div>
+
+      <div class="weekly-bottom-row">
+        <span class="weekly-reset-text">${statusText}</span>
+        <span class="today-badge ${badgeClass}">${badgeText}</span>
+      </div>
+    `;
+  } else {
+    const statusText = weekly.expired ? 'Reset passed · Refresh to sync' : 'Weekly quota unavailable';
+    weeklySectionHtml = `
+      <div class="week-bar-wrap">
+        <div class="week-bar-track"></div>
+      </div>
+
+      <div class="weekly-bottom-row">
+        <span class="weekly-reset-text">${statusText}</span>
+        <span class="today-badge negative">${weekly.label}</span>
+      </div>
+    `;
+  }
 
   return `
     <article class="pool-card">
@@ -332,25 +367,12 @@ function renderPoolCard(
           </div>
         </div>
         <button type="button" class="pool-weekly-stat" data-toggle-mode title="Click to toggle Remain / Used" aria-label="Click to toggle Remain / Used">
-          <span class="weekly-pct-num${weeklyCritical ? ' is-critical' : ''}">${weeklyPct}%</span>
-          <span class="weekly-pct-unit">${isUsed ? 'used' : 'left'}</span>
+          <span class="weekly-pct-num${weeklyCritical ? ' is-critical' : ''}">${pool.weeklyLeft === null ? '—' : `${weeklyPct}%`}</span>
+          <span class="weekly-pct-unit">${pool.weeklyLeft === null ? 'n/a' : (isUsed ? 'used' : 'left')}</span>
         </button>
       </div>
 
-      <div class="week-bar-wrap">
-        <div class="week-bar-track">
-          ${weeklyBarsHtml}
-        </div>
-        <div class="week-bar-dividers">${dividersHtml}</div>
-        <div class="pace-tick" style="left: ${pacePct}%;"></div>
-        <div class="time-tick today" style="left: ${todayPosition}%;" title="Now ${escapeHtml(timeline.todayText)}"></div>
-        <div class="time-tick reset" style="left: ${resetPosition}%;" title="Reset ${escapeHtml(timeline.resetText)}"></div>
-      </div>
-
-      <div class="weekly-bottom-row">
-        <span class="weekly-reset-text">Resets in ${timeline.resetDaysLeft}d ${timeline.resetHoursLeft}h</span>
-        <span class="today-badge ${deltaClass}">Today ${deltaSign}${deltaRounded}%</span>
-      </div>
+      ${weeklySectionHtml}
     </article>
   `;
 }
