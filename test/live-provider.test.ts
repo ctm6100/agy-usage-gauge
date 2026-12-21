@@ -226,7 +226,11 @@ test('HybridLiveProvider.refreshFromLive falls back gracefully on error or non-2
         assert.ok(address && typeof address !== 'string');
         return address.port;
       };
+      const prevLsAddress = process.env.ANTIGRAVITY_LS_ADDRESS;
+      const prevCsrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN;
       try {
+        delete process.env.ANTIGRAVITY_LS_ADDRESS;
+        delete process.env.ANTIGRAVITY_CSRF_TOKEN;
         const firstPort = await start(0.7);
         const descriptor = path.join(daemonDir, 'hub_test.json');
         fs.writeFileSync(descriptor, JSON.stringify({ httpPort: firstPort, csrfToken: 'first-token' }));
@@ -259,6 +263,10 @@ test('HybridLiveProvider.refreshFromLive falls back gracefully on error or non-2
         assert.equal(stale.pools.gemini.weeklyLeft, 40);
         assert.equal(stale.dedicatedPools[0]?.weeklyLeft, 90);
       } finally {
+        if (prevLsAddress === undefined) delete process.env.ANTIGRAVITY_LS_ADDRESS;
+        else process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddress;
+        if (prevCsrfToken === undefined) delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+        else process.env.ANTIGRAVITY_CSRF_TOKEN = prevCsrfToken;
         for (const server of servers) {
           if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
         }

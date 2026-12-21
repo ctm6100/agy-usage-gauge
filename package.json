@@ -1,6 +1,6 @@
 {
   "name": "agy-usage-gauge",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Antigravity Usage Gauge MCP Server & App",
   "type": "module",
   "scripts": {

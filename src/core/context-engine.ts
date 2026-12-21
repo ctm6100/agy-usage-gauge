@@ -9,7 +9,6 @@ const ACTIVE_EXPIRY_MS = 30 * 60_000;
 const CACHE_LIMIT = 12;
 const COUNTS_TTL_MS = 10_000;
 const DEFAULT_POLL_MS = 750;
-const BUCKET_NAMES: ContextBucketKey[] = ['messages', 'replies', 'tools', 'system'];
 
 const isValidId = (id: unknown): id is string =>
   typeof id === 'string' && id.length > 0 && id.length <= 128 && !/[^\w-]/.test(id);
@@ -97,13 +96,6 @@ const stepPrompt = (step: TranscriptStep): number =>
   positiveTokens(step.input_tokens) + positiveTokens(step.cache_read_tokens);
 
 const ratio = (part: number, total: number): number => (total ? (part / total) * 100 : 0);
-
-const emptyBuckets = (): Record<ContextBucketKey, number> => ({
-  messages: 0,
-  replies: 0,
-  tools: 0,
-  system: 0,
-});
 
 function safeStat(targetPath: string): fs.Stats | undefined {
   try {
@@ -595,6 +587,248 @@ interface SummarizeOptions {
   counts?: Partial<CustomizationCounts>;
 }
 
+type HeuristicBucketKey = 'messages' | 'tools' | 'system';
+
+const HEURISTIC_KEYS: readonly HeuristicBucketKey[] = ['messages', 'tools', 'system'];
+const MAX_EXTRA_HEURISTIC_RATIO = 0.6;
+const MAX_EXTRA_MEDIA_TOKENS = 4_000;
+const CALIBRATION_UNCERTAINTY_LIMIT = 4_000;
+const MAX_MODEL_OFFSET = 60_000;
+
+interface RawPart {
+  est: Record<HeuristicBucketKey, number>;
+  media: Record<HeuristicBucketKey, number>;
+  ledger: { replies: number; tools: number; system: number };
+  toolTokens: Map<string, number>;
+}
+
+const emptyRawPart = (): RawPart => ({
+  est: { messages: 0, tools: 0, system: 0 },
+  media: { messages: 0, tools: 0, system: 0 },
+  ledger: { replies: 0, tools: 0, system: 0 },
+  toolTokens: new Map(),
+});
+
+const cloneRawPart = (part: RawPart): RawPart => ({
+  est: { ...part.est },
+  media: { ...part.media },
+  ledger: { ...part.ledger },
+  toolTokens: new Map(part.toolTokens),
+});
+
+const rawPartEstSum = (part: RawPart): number =>
+  part.est.messages + part.est.tools + part.est.system;
+
+const rawPartMediaSum = (part: RawPart): number =>
+  part.media.messages + part.media.tools + part.media.system;
+
+const rawPartLedgerSum = (part: RawPart): number =>
+  part.ledger.replies + part.ledger.tools + part.ledger.system;
+
+const rawPartSum = (part: RawPart): number =>
+  rawPartEstSum(part) + rawPartLedgerSum(part);
+
+function mergeRawPartInto(dst: RawPart, src: RawPart): void {
+  for (const key of HEURISTIC_KEYS) {
+    dst.est[key] += src.est[key];
+    dst.media[key] += src.media[key];
+  }
+  dst.ledger.replies += src.ledger.replies;
+  dst.ledger.tools += src.ledger.tools;
+  dst.ledger.system += src.ledger.system;
+  for (const [name, count] of src.toolTokens) {
+    if (count > 0) dst.toolTokens.set(name, (dst.toolTokens.get(name) ?? 0) + count);
+  }
+}
+
+function addToolToPart(
+  part: RawPart,
+  name: string | undefined,
+  count: number,
+  kind: 'est' | 'ledger',
+  mediaCount = 0,
+): void {
+  if (kind === 'est') {
+    part.est.tools += count;
+    if (mediaCount > 0) part.media.tools += mediaCount;
+  } else {
+    part.ledger.tools += count;
+  }
+  if (name && count > 0) {
+    part.toolTokens.set(name, (part.toolTokens.get(name) ?? 0) + count);
+  }
+}
+
+function apportion<K extends string>(
+  keys: readonly K[],
+  weights: Record<K, number>,
+  target: number,
+): Record<K, number> {
+  const out = {} as Record<K, number>;
+  for (const key of keys) out[key] = 0;
+  const safeTarget = Math.max(0, Math.floor(target));
+  if (!safeTarget || !keys.length) return out;
+
+  let total = 0n;
+  const nonNegWeights = keys.map((key) => {
+    const w = weights[key] > 0 ? BigInt(Math.floor(weights[key])) : 0n;
+    total += w;
+    return w;
+  });
+  if (total === 0n) {
+    out[keys[keys.length - 1]] = safeTarget;
+    return out;
+  }
+
+  const targetBig = BigInt(safeTarget);
+  const remainders: Array<{ key: K; index: number; rem: bigint }> = [];
+  let assigned = 0;
+  for (let i = 0; i < keys.length; i += 1) {
+    const num = nonNegWeights[i] * targetBig;
+    const quotient = Number(num / total);
+    out[keys[i]] = quotient;
+    assigned += quotient;
+    remainders.push({ key: keys[i], index: i, rem: num % total });
+  }
+  const leftover = safeTarget - assigned;
+  if (leftover > 0) {
+    remainders.sort((a, b) => (b.rem > a.rem ? 1 : b.rem < a.rem ? -1 : a.index - b.index));
+    for (let i = 0; i < leftover; i += 1) {
+      out[remainders[i].key] += 1;
+    }
+  }
+  return out;
+}
+
+function scaleToolMap(
+  toolTokens: Map<string, number>,
+  oldTools: number,
+  newTools: number,
+): Map<string, number> {
+  const scaled = new Map<string, number>();
+  if (oldTools <= 0 || newTools <= 0) return scaled;
+  const oldBig = BigInt(Math.floor(oldTools));
+  const newBig = BigInt(Math.floor(newTools));
+  for (const [name, count] of toolTokens) {
+    if (count <= 0) continue;
+    const value = Number((BigInt(Math.floor(count)) * newBig) / oldBig);
+    if (value > 0) scaled.set(name, value);
+  }
+  return scaled;
+}
+
+function scaleRawPartInPlace(
+  part: RawPart,
+  target: number,
+  opts: { clearMedia: boolean },
+): void {
+  const safeTarget = Math.max(0, Math.floor(target));
+  const current = rawPartSum(part);
+  const oldTools = part.est.tools + part.ledger.tools;
+
+  if (opts.clearMedia) {
+    part.media = { messages: 0, tools: 0, system: 0 };
+  } else if (current > 0) {
+    const curBig = BigInt(current);
+    const tgtBig = BigInt(safeTarget);
+    for (const key of HEURISTIC_KEYS) {
+      if (part.media[key] > 0) {
+        part.media[key] = Number((BigInt(part.media[key]) * tgtBig) / curBig);
+      }
+    }
+  } else {
+    part.media = { messages: 0, tools: 0, system: 0 };
+  }
+
+  const slots = [
+    'estMessages',
+    'estTools',
+    'estSystem',
+    'ledgerReplies',
+    'ledgerTools',
+    'ledgerSystem',
+  ] as const;
+  const scaled = apportion(
+    slots,
+    {
+      estMessages: part.est.messages,
+      estTools: part.est.tools,
+      estSystem: part.est.system,
+      ledgerReplies: part.ledger.replies,
+      ledgerTools: part.ledger.tools,
+      ledgerSystem: part.ledger.system,
+    },
+    safeTarget,
+  );
+  part.est.messages = scaled.estMessages;
+  part.est.tools = scaled.estTools;
+  part.est.system = scaled.estSystem;
+  part.ledger.replies = scaled.ledgerReplies;
+  part.ledger.tools = scaled.ledgerTools;
+  part.ledger.system = scaled.ledgerSystem;
+  part.toolTokens = scaleToolMap(part.toolTokens, oldTools, part.est.tools + part.ledger.tools);
+}
+
+function projectWindow(
+  baseSystem: number,
+  win: RawPart,
+  target: number,
+): { buckets: Record<ContextBucketKey, number>; toolTokens: Map<string, number> } {
+  const safeBase = Math.max(0, Math.floor(baseSystem));
+  const safeTarget = Math.max(0, Math.floor(target));
+  const rawTools = win.est.tools + win.ledger.tools;
+  const rawTotal = safeBase + rawPartSum(win);
+
+  let buckets: Record<ContextBucketKey, number>;
+  if (safeTarget <= rawTotal) {
+    const reserve = Math.min(safeBase, Math.floor(safeTarget * 0.85));
+    const budget = safeTarget - reserve;
+    buckets = apportion(
+      ['messages', 'replies', 'tools', 'system'] as const,
+      {
+        messages: win.est.messages,
+        replies: win.ledger.replies,
+        tools: rawTools,
+        system: (safeBase - reserve) + win.ledger.system + win.est.system,
+      },
+      budget,
+    );
+    buckets.system += reserve;
+  } else {
+    buckets = {
+      messages: win.est.messages,
+      replies: win.ledger.replies,
+      tools: rawTools,
+      system: safeBase + win.ledger.system + win.est.system,
+    };
+    const surplus = safeTarget - rawTotal;
+    const estSum = rawPartEstSum(win);
+    const stage1 = estSum > 0 ? Math.min(surplus, Math.floor(estSum * MAX_EXTRA_HEURISTIC_RATIO)) : 0;
+    if (stage1 > 0) {
+      const add1 = apportion(HEURISTIC_KEYS, win.est, stage1);
+      buckets.messages += add1.messages;
+      buckets.tools += add1.tools;
+      buckets.system += add1.system;
+    }
+    const mediaSum = rawPartMediaSum(win);
+    const remAfter1 = surplus - stage1;
+    const stage2 =
+      mediaSum > 0 && remAfter1 > 0 ? Math.min(remAfter1, mediaSum * MAX_EXTRA_MEDIA_TOKENS) : 0;
+    if (stage2 > 0) {
+      const add2 = apportion(HEURISTIC_KEYS, win.media, stage2);
+      buckets.messages += add2.messages;
+      buckets.tools += add2.tools;
+      buckets.system += add2.system;
+    }
+    buckets.system += remAfter1 - stage2;
+  }
+
+  return {
+    buckets,
+    toolTokens: scaleToolMap(win.toolTokens, rawTools, buckets.tools),
+  };
+}
+
 function summarize(steps: TranscriptStep[], options: SummarizeOptions = {}): Omit<ContextSummary, 'etag'> {
   const {
     id = null,
@@ -606,123 +840,286 @@ function summarize(steps: TranscriptStep[], options: SummarizeOptions = {}): Omi
     counts = {},
   } = options;
 
-  let totals = emptyBuckets();
-  let toolTokens = new Map<string, number>();
+  let win = emptyRawPart();
+  let tail = emptyRawPart();
   let calls: Array<string | undefined> = [];
   let firstPrompt = 0;
-  let fixedSystem = 0;
+  let anchorBase = 0;
+  let activePrompt = 0;
   let latest: TranscriptStep | undefined;
+  let lastKnownModel = '';
+  let lastVisibleOutEst = 0;
+  const modelOffsets = new Map<string, { offset: number; uncertainty: number }>();
   let pendingCheckpoint: number | undefined;
+  let preCheckpoint: RawPart | undefined;
   let compactionCount = 0;
   let compactionSavedTokens = 0;
   let sessionInput = 0;
   let sessionCache = 0;
 
-  const sum = () => totals.messages + totals.replies + totals.tools + totals.system;
-  const addTool = (name: string | undefined, count: number) => {
-    totals.tools += count;
-    if (name && count) toolTokens.set(name, (toolTokens.get(name) ?? 0) + count);
+  const baseForModel = (m: string): number => {
+    const minBase = Math.min(anchorBase, Math.max(4_000, Math.floor(anchorBase * 0.35)));
+    const offset = m ? (modelOffsets.get(m)?.offset ?? 0) : 0;
+    return Math.max(minBase, anchorBase + offset);
   };
-
-  function reconcile(target: number) {
-    const current = sum();
-    if (current <= target) {
-      totals.system += target - current;
-      return;
-    }
-    const reserve = Math.min(totals.system, fixedSystem, target);
-    totals.system -= reserve;
-    const budget = target - reserve;
-    const flexible = current - reserve;
-    let assigned = 0;
-    if (flexible > 0) {
-      for (const name of BUCKET_NAMES) {
-        totals[name] = Math.floor((totals[name] * budget) / flexible);
-        assigned += totals[name];
+  const activeBaseSystem = () => baseForModel(lastKnownModel);
+  const clampAnchorForCap = (m: string, cap: number) => {
+    const safeCap = Math.max(0, Math.floor(cap));
+    if (baseForModel(m) <= safeCap) return;
+    const offset = m ? (modelOffsets.get(m)?.offset ?? 0) : 0;
+    if (offset >= 0) {
+      anchorBase = Math.min(anchorBase, Math.max(0, safeCap - offset));
+    } else {
+      anchorBase = Math.max(0, Math.min(anchorBase, safeCap - offset));
+      if (baseForModel(m) > safeCap) {
+        anchorBase = Math.min(anchorBase, safeCap < 4_000 ? safeCap : Math.floor(safeCap / 0.35));
       }
     }
-    const oldTools = [...toolTokens.values()].reduce((total, value) => total + value, 0);
-    if (oldTools > totals.tools) {
-      for (const [name, value] of toolTokens) {
-        toolTokens.set(name, Math.floor((value * totals.tools) / oldTools));
-      }
-    }
-    totals.system += reserve + budget - assigned;
-  }
-
-  function resetWindow(summaryTokens: number) {
-    totals = emptyBuckets();
-    totals.system = (firstPrompt ? fixedSystem : 10_000) + summaryTokens;
-    toolTokens = new Map();
-    calls = [];
-  }
+  };
+  const currentUsed = () =>
+    activePrompt > 0
+      ? activePrompt + rawPartSum(tail)
+      : (firstPrompt > 0 || compactionCount > 0 ? activeBaseSystem() : 0) +
+        rawPartSum(win) +
+        rawPartSum(tail);
 
   for (const step of steps) {
     if (step.type === 'CHECKPOINT') {
-      const summary = positiveTokens(step.output_tokens) || estimateStep(step);
+      const usedBefore = currentUsed();
       if (pendingCheckpoint !== undefined) {
-        compactionSavedTokens += Math.max(0, pendingCheckpoint - sum());
+        compactionSavedTokens += Math.max(0, pendingCheckpoint - usedBefore);
       }
-      pendingCheckpoint = stepPrompt(step) || sum();
+      pendingCheckpoint = stepPrompt(step) || usedBefore;
       compactionCount += 1;
-      resetWindow(summary);
+      preCheckpoint = cloneRawPart(win);
+      mergeRawPartInto(preCheckpoint, tail);
+      win = emptyRawPart();
+      tail = emptyRawPart();
+      activePrompt = 0;
+      calls = [];
+      if (!firstPrompt) anchorBase = 10_000;
+      const exactSummary = positiveTokens(step.output_tokens);
+      if (exactSummary > 0) tail.ledger.system = exactSummary;
+      else tail.est.system = estimateStep(step);
       continue;
     }
 
     if (step.type === 'PLANNER_RESPONSE') {
+      const toolCalls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
       const input = stepPrompt(step);
-      if (!input) continue;
-      if (!firstPrompt) {
-        firstPrompt = input;
-        if (sum() > Math.floor(input * 0.85)) reconcile(Math.floor(input * 0.85));
-        fixedSystem = input - sum();
+      if (!input) {
+        if (toolCalls.length) calls = toolCalls.map((call) => call?.name);
+        continue;
       }
+
+      const curModel = modelSlug(step.model);
       if (pendingCheckpoint !== undefined) {
+        // Guard 2: skip offset calibration on the first PLANNER_RESPONSE after a CHECKPOINT.
         compactionSavedTokens += Math.max(0, pendingCheckpoint - input);
         pendingCheckpoint = undefined;
-      } else if (latest && stepPrompt(latest) - input > Math.max(5000, stepPrompt(latest) * 0.12)) {
-        compactionCount += 1;
-        compactionSavedTokens += stepPrompt(latest) - input;
-        resetWindow(0);
+        if (!firstPrompt) firstPrompt = input;
+        const effectiveModel = curModel || lastKnownModel;
+        const tailSum = rawPartSum(tail);
+        clampAnchorForCap(
+          effectiveModel,
+          tailSum <= input ? input - tailSum : Math.floor(input * 0.85),
+        );
+        const curBase = baseForModel(effectiveModel);
+        const retained = Math.max(0, input - curBase - tailSum);
+        if (preCheckpoint) {
+          const keep = Math.min(retained, rawPartSum(preCheckpoint));
+          if (keep > 0) {
+            scaleRawPartInPlace(preCheckpoint, keep, { clearMedia: true });
+            mergeRawPartInto(win, preCheckpoint);
+          }
+        }
+        preCheckpoint = undefined;
+        mergeRawPartInto(win, tail);
+        tail = emptyRawPart();
+        if (curModel) {
+          if (!modelOffsets.size) modelOffsets.set(curModel, { offset: 0, uncertainty: 0 });
+          lastKnownModel = curModel;
+        }
+      } else if (!firstPrompt) {
+        firstPrompt = input;
+        mergeRawPartInto(win, tail);
+        tail = emptyRawPart();
+        const cap = Math.floor(input * 0.85);
+        if (rawPartSum(win) > cap) scaleRawPartInPlace(win, cap, { clearMedia: false });
+        anchorBase = input - rawPartSum(win);
+        if (curModel) {
+          modelOffsets.set(curModel, { offset: 0, uncertainty: 0 });
+          lastKnownModel = curModel;
+        }
+      } else if (latest) {
+        const prevPrompt = stepPrompt(latest);
+        const drop = prevPrompt - input;
+        const modelChanged = Boolean(lastKnownModel && curModel && lastKnownModel !== curModel);
+        const prevEntry = lastKnownModel ? modelOffsets.get(lastKnownModel) : undefined;
+        const curEntry = curModel ? modelOffsets.get(curModel) : undefined;
+        const bothCalibrated = Boolean(
+          prevEntry &&
+            prevEntry.uncertainty <= CALIBRATION_UNCERTAINTY_LIMIT &&
+            curEntry &&
+            curEntry.uncertainty <= CALIBRATION_UNCERTAINTY_LIMIT,
+        );
+
+        let isCompaction = false;
+        let savedDelta = 0;
+        // Guard 1: use dynDrop branch only when modelChanged && bothCalibrated.
+        if (modelChanged && bothCalibrated) {
+          const prevBase = baseForModel(lastKnownModel);
+          const curBase = baseForModel(curModel);
+          const prevDyn = Math.max(0, prevPrompt - prevBase);
+          const effectivePrevDyn = prevDyn > 0 ? prevDyn : prevPrompt;
+          const dynDrop = (prevPrompt - prevBase) - (input - curBase);
+          if (dynDrop >= Math.max(15_000, effectivePrevDyn * 0.5)) {
+            isCompaction = true;
+            savedDelta = dynDrop;
+          }
+        } else {
+          const dropThreshold = modelChanged
+            ? Math.max(60_000, prevPrompt * 0.55)
+            : Math.max(45_000, prevPrompt * 0.45);
+          if (drop >= dropThreshold) {
+            isCompaction = true;
+            savedDelta = drop;
+          }
+        }
+
+        if (isCompaction) {
+          compactionCount += 1;
+          compactionSavedTokens += Math.max(0, savedDelta);
+          mergeRawPartInto(win, tail);
+          tail = emptyRawPart();
+          const effectiveModel = curModel || lastKnownModel;
+          const cap = rawPartSum(win) > 0 ? Math.floor(input * 0.85) : input;
+          clampAnchorForCap(effectiveModel, cap);
+          const curBase = baseForModel(effectiveModel);
+          scaleRawPartInPlace(win, Math.max(0, input - curBase), { clearMedia: true });
+          if (curModel) lastKnownModel = curModel;
+        } else {
+          if (curModel && !modelOffsets.size) {
+            modelOffsets.set(curModel, { offset: 0, uncertainty: 0 });
+          } else if (modelChanged) {
+            const tailLedger = rawPartLedgerSum(tail);
+            const tailEst = rawPartEstSum(tail);
+            const tailMedia = rawPartMediaSum(tail);
+            const thoughtUncertainty = Math.max(
+              0,
+              positiveTokens(latest.output_tokens) - Math.ceil(lastVisibleOutEst * 1.6),
+            );
+            const diff = input - (prevPrompt + tailLedger + Math.round(tailEst * 1.25));
+            const stepUncertainty = Math.max(
+              1,
+              Math.ceil(tailEst * 0.6) + tailMedia * MAX_EXTRA_MEDIA_TOKENS + thoughtUncertainty,
+            );
+            const clampOffset = (off: number, modelPrompt: number) =>
+              Math.max(
+                -MAX_MODEL_OFFSET,
+                Math.min(Math.min(MAX_MODEL_OFFSET, modelPrompt - anchorBase), off),
+              );
+
+            if (prevEntry && (!curEntry || prevEntry.uncertainty + stepUncertainty < curEntry.uncertainty)) {
+              modelOffsets.set(curModel, {
+                offset: clampOffset(prevEntry.offset + diff, input),
+                uncertainty: prevEntry.uncertainty + stepUncertainty,
+              });
+            }
+            const refreshedCur = modelOffsets.get(curModel);
+            const refreshedPrev = modelOffsets.get(lastKnownModel);
+            if (
+              refreshedCur &&
+              (!refreshedPrev || refreshedCur.uncertainty + stepUncertainty < refreshedPrev.uncertainty)
+            ) {
+              modelOffsets.set(lastKnownModel, {
+                offset: clampOffset(refreshedCur.offset - diff, prevPrompt),
+                uncertainty: refreshedCur.uncertainty + stepUncertainty,
+              });
+            }
+          }
+          mergeRawPartInto(win, tail);
+          tail = emptyRawPart();
+          if (curModel) lastKnownModel = curModel;
+        }
       }
-      reconcile(input);
+
+      activePrompt = input;
       latest = step;
       sessionInput += input;
       sessionCache += positiveTokens(step.cache_read_tokens);
 
-      const toolCalls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
       calls = toolCalls.map((call) => call?.name);
       const weights = toolCalls.map((call) => estimateText(JSON.stringify(call)));
-      const totalWeight =
-        weights.reduce((a, b) => a + b, 0) +
-        estimateText(step.content) +
-        estimateText(step.thinking);
+      const toolWeightSum = weights.reduce((a, b) => a + b, 0);
+      const contentWeight = estimateText(step.content);
+      const totalWeight = toolWeightSum + contentWeight + estimateText(step.thinking);
       const output = positiveTokens(step.output_tokens);
       let toolOutput = 0;
       for (const [index, weight] of weights.entries()) {
         const allocation = weight && totalWeight ? Math.floor((output * weight) / totalWeight) : 0;
-        addTool(calls[index], allocation);
+        addToolToPart(tail, calls[index], allocation, 'ledger');
         toolOutput += allocation;
       }
-      totals.replies += output - toolOutput;
+      tail.ledger.replies += output - toolOutput;
+      lastVisibleOutEst = toolWeightSum + contentWeight;
       continue;
     }
 
     const estimate = estimateStep(step);
-    if (step.type === 'USER_INPUT') totals.messages += estimate;
-    else if (step.source === 'SYSTEM' || step.type === 'SYSTEM_MESSAGE') totals.system += estimate;
-    else if (step.type === 'GENERIC' || /^TOOL_(?:RESULT|OUTPUT|RESPONSE)$/.test(step.type)) {
+    const mediaCount = Array.isArray(step.media) ? step.media.length : 0;
+    if (step.type === 'USER_INPUT') {
+      tail.est.messages += estimate;
+      tail.media.messages += mediaCount;
+    } else if (step.source === 'SYSTEM' || step.type === 'SYSTEM_MESSAGE') {
+      tail.est.system += estimate;
+      tail.media.system += mediaCount;
+    } else if (
+      step.type === 'GENERIC' ||
+      /^TOOL_(?:RESULT|OUTPUT|RESPONSE)$/.test(step.type) ||
+      Boolean(step.tool_name)
+    ) {
       const pendingTool = calls.shift();
-      addTool(step.tool_name ?? pendingTool, estimate);
+      addToolToPart(tail, step.tool_name ?? pendingTool, estimate, 'est', mediaCount);
     } else {
-      totals.system += estimate;
+      tail.est.system += estimate;
+      tail.media.system += mediaCount;
     }
   }
 
-  if (pendingCheckpoint !== undefined) {
-    compactionSavedTokens += Math.max(0, pendingCheckpoint - sum());
+  let totals: Record<ContextBucketKey, number>;
+  let toolTokens: Map<string, number>;
+  if (activePrompt > 0) {
+    const projected = projectWindow(activeBaseSystem(), win, activePrompt);
+    totals = projected.buckets;
+    toolTokens = projected.toolTokens;
+    totals.messages += tail.est.messages;
+    totals.replies += tail.ledger.replies;
+    totals.tools += tail.est.tools + tail.ledger.tools;
+    totals.system += tail.est.system + tail.ledger.system;
+    for (const [name, count] of tail.toolTokens) {
+      if (count > 0) toolTokens.set(name, (toolTokens.get(name) ?? 0) + count);
+    }
+  } else {
+    const combined = cloneRawPart(win);
+    mergeRawPartInto(combined, tail);
+    totals = {
+      messages: combined.est.messages,
+      replies: combined.ledger.replies,
+      tools: combined.est.tools + combined.ledger.tools,
+      system:
+        combined.est.system +
+        combined.ledger.system +
+        (compactionCount > 0 ? activeBaseSystem() : 0),
+    };
+    toolTokens = combined.toolTokens;
   }
-  if (!firstPrompt && steps.length && !compactionCount && sum()) {
+
+  const sumTotals = () => totals.messages + totals.replies + totals.tools + totals.system;
+  if (pendingCheckpoint !== undefined) {
+    compactionSavedTokens += Math.max(0, pendingCheckpoint - sumTotals());
+  }
+  if (!firstPrompt && steps.length && !compactionCount && sumTotals()) {
     totals.system += 10_000;
   }
 
@@ -742,7 +1139,7 @@ function summarize(steps: TranscriptStep[], options: SummarizeOptions = {}): Omi
     (/^(?:gemini|claude|gpt)-/.test(model) && !model.includes('orchestrator')
       ? 256_000
       : FALLBACK_LIMIT);
-  const usedTokens = sum();
+  const usedTokens = sumTotals();
   const usedPct = ratio(usedTokens, contextLimit);
 
   return {
