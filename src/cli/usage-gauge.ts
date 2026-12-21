@@ -21,6 +21,9 @@ async function main(): Promise<void> {
     if (Array.isArray(parsed.workDays)) patch.workDays = parsed.workDays;
     if (parsed.colorMode === 'remaining' || parsed.colorMode === 'used') patch.colorMode = parsed.colorMode;
     if (typeof parsed.reservePct === 'number' && Number.isFinite(parsed.reservePct)) patch.reservePct = parsed.reservePct;
+    if (typeof parsed.fiveHourReservePct === 'number' && Number.isFinite(parsed.fiveHourReservePct)) {
+      patch.fiveHourReservePct = parsed.fiveHourReservePct;
+    }
     if (typeof parsed.prorateToday === 'boolean') patch.prorateToday = parsed.prorateToday;
     provider.saveConfig(patch);
     process.stdout.write(`${JSON.stringify(provider.getCachedPayload())}\n`);

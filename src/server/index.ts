@@ -10,6 +10,7 @@ import {
 } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
 import { resolveDataDir } from '../core/data-dir.js';
+import { writeHostTheme } from '../core/host-theme.js';
 import { HybridLiveProvider } from '../core/live-provider.js';
 import { resolveQuotaSource } from '../core/quota-source.js';
 import { formatQuotaSummary } from '../core/quota-summary.js';
@@ -125,7 +126,14 @@ async function main(): Promise<void> {
         prorateToday: z.boolean().optional(),
         colorMode: z.enum(['remaining', 'used']).optional(),
         reservePct: z.number().min(0).max(50).optional(),
+        fiveHourReservePct: z.number().min(0).max(50).optional(),
         holidays: z.array(z.string()).optional(),
+        hostTheme: z
+          .object({
+            theme: z.enum(['dark', 'light']).optional(),
+            variables: z.record(z.string()).optional(),
+          })
+          .optional(),
       },
       _meta: {
         ui: {
@@ -133,9 +141,16 @@ async function main(): Promise<void> {
         },
       },
     },
-    async (configPatch) => {
+    async (args) => {
       const now = new Date();
-      provider.saveConfig(configPatch);
+      const { hostTheme, ...configPatch } = args;
+      if (hostTheme) {
+        writeHostTheme(dataDir, hostTheme);
+      }
+      const hasConfigPatch = Object.values(configPatch).some((value) => value !== undefined);
+      if (hasConfigPatch) {
+        provider.saveConfig(configPatch);
+      }
       const payload = provider.getCachedPayload(now);
       return {
         content: [

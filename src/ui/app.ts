@@ -10,13 +10,13 @@ import { renderContextCard } from './context-card';
 import { formatFiveHourCountdown, renderDedicatedPool, renderPoolCard } from './pool-cards';
 
 const DAY_PILLS = [
+  { dow: 0, label: 'S' },
   { dow: 1, label: 'M' },
   { dow: 2, label: 'T' },
   { dow: 3, label: 'W' },
   { dow: 4, label: 'T' },
   { dow: 5, label: 'F' },
   { dow: 6, label: 'S' },
-  { dow: 0, label: 'S' },
 ];
 
 const REFRESH_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`;
@@ -30,9 +30,61 @@ let isRefreshing = false;
 let contextPollInFlight = false;
 let floatingOpen = false;
 let floatingNotice: string | null = null;
+let appConnected = false;
+let lastSyncedHostThemeKey = '';
+let pendingHostContext: ReturnType<App['getHostContext']> | undefined;
+
+const HOST_THEME_KEYS = [
+  '--color-background-primary',
+  '--color-background-secondary',
+  '--color-background-tertiary',
+  '--color-background-info',
+  '--color-text-primary',
+  '--color-text-secondary',
+  '--color-text-info',
+  '--color-border-primary',
+  '--color-border-info',
+  '--color-ring-primary',
+  '--color-text-success',
+  '--color-text-warning',
+  '--color-text-danger',
+  '--font-sans',
+] as const;
+
+function syncHostTheme(ctx: ReturnType<App['getHostContext']>) {
+  if (!ctx) return;
+  if (!appConnected) {
+    pendingHostContext = ctx;
+    return;
+  }
+  const variables: Record<string, string> = {};
+  const rawVars = ctx.styles?.variables as Record<string, unknown> | undefined;
+  if (rawVars && typeof rawVars === 'object') {
+    for (const key of HOST_THEME_KEYS) {
+      const value = rawVars[key];
+      if (typeof value === 'string' && value.trim()) {
+        variables[key] = value.trim();
+      }
+    }
+  }
+  const theme = ctx.theme === 'dark' || ctx.theme === 'light' ? ctx.theme : undefined;
+  if (!theme && Object.keys(variables).length === 0) return;
+  const snapshot = { ...(theme ? { theme } : {}), variables };
+  const key = JSON.stringify(snapshot);
+  if (key === lastSyncedHostThemeKey) return;
+  lastSyncedHostThemeKey = key;
+  void app
+    .callServerTool({
+      name: 'save_config',
+      arguments: { hostTheme: snapshot },
+    })
+    .catch(() => {
+      if (lastSyncedHostThemeKey === key) lastSyncedHostThemeKey = '';
+    });
+}
 
 const root = document.getElementById('app') as HTMLElement;
-const app = new App({ name: 'agy-usage-gauge', version: '0.2.3' });
+const app = new App({ name: 'agy-usage-gauge', version: '0.3.0' });
 
 function applyHostContext(ctx: ReturnType<App['getHostContext']>) {
   if (!ctx) return;
@@ -46,6 +98,7 @@ function applyHostContext(ctx: ReturnType<App['getHostContext']>) {
     ctx.containerDimensions && 'maxHeight' in ctx.containerDimensions && ctx.containerDimensions.maxHeight
   );
   root.classList.toggle('is-inline', hasMaxHeight);
+  syncHostTheme(ctx);
 }
 
 // Register handlers BEFORE calling app.connect()
@@ -82,7 +135,10 @@ async function init() {
   let connectError: unknown = null;
   try {
     await app.connect();
-    applyHostContext(app.getHostContext());
+    appConnected = true;
+    const initialCtx = app.getHostContext() ?? pendingHostContext;
+    pendingHostContext = undefined;
+    applyHostContext(initialCtx);
   } catch (err) {
     connectError = err;
     console.error('Failed to connect MCP App:', err);
@@ -182,13 +238,25 @@ async function saveConfigPatch(patch: Partial<UsageConfig>) {
 
 function renderDrawer(p: StructuredGaugePayload): string {
   const cfg = p.config;
-  const pct = (cfg.reservePct / 50) * 100;
+  const weeklyReserve = cfg.reservePct ?? 0;
+  const weeklyPct = (weeklyReserve / 50) * 100;
+  const fiveHourReserve = cfg.fiveHourReservePct ?? 0;
+  const fiveHourPct = (fiveHourReserve / 50) * 100;
   return `
     <section class="drawer reserve-drawer${drawerOpen ? ' open' : ''}" id="settings-drawer">
-      <div class="reserve-control">
-        <span class="reserve-label">Reserve</span>
-        <input id="cfg-reserve" class="reserve-slider" type="range" min="0" max="50" step="1" value="${cfg.reservePct}" style="--pct: ${pct}%;" aria-label="Weekly limit reserve percentage" />
-        <span class="reserve-value" id="cfg-reserve-val">${cfg.reservePct}%</span>
+      <div class="reserve-row">
+        <span class="reserve-label">Weekly usage reserve</span>
+        <div class="reserve-control">
+          <input id="cfg-reserve" class="reserve-slider" type="range" min="0" max="50" step="1" value="${weeklyReserve}" style="--pct: ${weeklyPct}%;" aria-label="Weekly usage reserve percentage" />
+          <span class="reserve-value" id="cfg-reserve-val">${weeklyReserve}%</span>
+        </div>
+      </div>
+      <div class="reserve-row">
+        <span class="reserve-label">5h usage reserve</span>
+        <div class="reserve-control">
+          <input id="cfg-five-hour-reserve" class="reserve-slider" type="range" min="0" max="50" step="1" value="${fiveHourReserve}" style="--pct: ${fiveHourPct}%;" aria-label="5h usage reserve percentage" />
+          <span class="reserve-value" id="cfg-five-hour-reserve-val">${fiveHourReserve}%</span>
+        </div>
       </div>
     </section>
   `;
@@ -322,6 +390,20 @@ function bindEvents() {
     const value = Number(reserveSlider.value);
     if (Number.isFinite(value)) {
       void saveConfigPatch({ reservePct: value });
+    }
+  });
+
+  const fiveHourReserveSlider = root.querySelector<HTMLInputElement>('#cfg-five-hour-reserve');
+  const fiveHourReserveVal = root.querySelector<HTMLElement>('#cfg-five-hour-reserve-val');
+  fiveHourReserveSlider?.addEventListener('input', () => {
+    const val = Number(fiveHourReserveSlider.value);
+    if (fiveHourReserveVal) fiveHourReserveVal.textContent = `${val}%`;
+    fiveHourReserveSlider.style.setProperty('--pct', `${(val / 50) * 100}%`);
+  });
+  fiveHourReserveSlider?.addEventListener('change', () => {
+    const value = Number(fiveHourReserveSlider.value);
+    if (Number.isFinite(value)) {
+      void saveConfigPatch({ fiveHourReservePct: value });
     }
   });
 

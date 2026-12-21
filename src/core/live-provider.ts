@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { createContextEngine } from './context-engine.js';
+import { readHostTheme } from './host-theme.js';
 import { LocalSnapshotProvider } from './provider.js';
 import { BUCKET_FIELDS, isoTimestamp, POOL_IDS, QUOTA_WINDOWS, quotaPercent } from './quota-buckets.js';
 import { fetchQuota, resolveQuotaSource, type QuotaRefreshOptions } from './quota-source.js';
@@ -16,9 +17,11 @@ export type HybridLiveProviderOptions = Omit<QuotaRefreshOptions, 'now'> & {
 export class HybridLiveProvider extends LocalSnapshotProvider {
   private readonly liveOptions: Omit<QuotaRefreshOptions, 'now'>;
   private readonly contextReader: (() => ContextSummary | null) | null;
+  private readonly dataDir: string;
 
   constructor(store: UsageStore, options: HybridLiveProviderOptions = {}) {
     super(store);
+    this.dataDir = store.getDataDir();
     const { contextReader, disableContext, ...liveOptions } = options;
     this.liveOptions = { ...liveOptions, source: liveOptions.source ?? resolveQuotaSource() };
     if (disableContext) {
@@ -55,6 +58,7 @@ export class HybridLiveProvider extends LocalSnapshotProvider {
       source: hasData ? 'cached' : 'unavailable',
       poolSources,
       context: this.readContext(),
+      hostTheme: readHostTheme(this.dataDir),
     };
   }
 

@@ -25,7 +25,9 @@ function renderFiveHourTimer(resetAt: string | undefined): string {
   }
   return `<span class="five-hour-timer" data-five-hour-reset="${resetAt}" title="5h limit resets in ${countdown}">${CLOCK_SVG}<span class="five-hour-timer-text">${countdown}</span></span>`;
 }
-type QuotaStatus = Pick<StructuredGaugePayload, 'now' | 'source' | 'poolSources' | 'freshBuckets'>;
+type QuotaStatus = Pick<StructuredGaugePayload, 'now' | 'source' | 'poolSources' | 'freshBuckets'> & {
+  config?: Partial<Pick<StructuredGaugePayload['config'], 'reservePct' | 'fiveHourReservePct'>>;
+};
 
 function bucketStatus(pool: PoolSnapshot | DedicatedPoolSnapshot, window: QuotaWindow, payload: QuotaStatus) {
   const weekly = window === 'weekly';
@@ -58,12 +60,32 @@ export function renderPoolCard(id: PoolId, pool: PoolSnapshot, timeline: PoolTim
   const fiveHourCritical = !fiveHourExhausted && pool.fiveHourLeft !== null && fiveHourLeft < 10;
 
   const fiveHourColorClass = fiveHourCritical ? `${id} is-critical` : id;
-  const fiveHourBarsHtml = isUsed
-    ? `
-      <div class="five-hour-fill ${fiveHourColorClass}" style="clip-path: inset(0 0 0 ${fiveHourPct}%);"></div>
+  const reservePct = Math.max(0, Math.min(50, payload.config?.reservePct ?? 0));
+  const fiveHourReservePct = Math.max(0, Math.min(50, payload.config?.fiveHourReservePct ?? 0));
+  let fiveHourBarsHtml: string;
+  if (isUsed) {
+    const reserveBoundary = Math.max(0, 100 - fiveHourReservePct);
+    const usableEnd = Math.max(fiveHourPct, reserveBoundary);
+    const reserveHtml = fiveHourReservePct > 0
+      ? `<div class="five-hour-reserve${fiveHourPct > reserveBoundary ? ' is-breached' : ''}" style="clip-path: inset(0 0 0 ${reserveBoundary}%);" title="5h usage reserve: ${fiveHourReservePct}%"></div>
+         <div class="five-hour-reserve-tick" style="left: ${reserveBoundary}%;"></div>`
+      : '';
+    fiveHourBarsHtml = `
+      <div class="five-hour-fill ${fiveHourColorClass}" style="clip-path: inset(0 ${100 - usableEnd}% 0 ${fiveHourPct}%);"></div>
       <div class="five-hour-fill used" style="clip-path: inset(0 ${100 - fiveHourPct}% 0 0);"></div>
-    `
-    : `<div class="five-hour-fill ${fiveHourColorClass}" style="clip-path: inset(0 ${100 - fiveHourPct}% 0 0 round 9999px);"></div>`;
+      ${reserveHtml}
+    `;
+  } else {
+    const usableLeft = Math.max(0, fiveHourLeft - fiveHourReservePct);
+    const reserveHtml = fiveHourReservePct > 0 && fiveHourLeft > 0
+      ? `<div class="five-hour-reserve${fiveHourLeft <= fiveHourReservePct ? ' is-breached' : ''}" style="clip-path: inset(0 ${100 - fiveHourLeft}% 0 ${usableLeft}%);" title="5h usage reserve: ${fiveHourReservePct}%"></div>
+         ${usableLeft > 0 && usableLeft < fiveHourLeft ? `<div class="five-hour-reserve-tick" style="left: ${usableLeft}%;"></div>` : ''}`
+      : '';
+    fiveHourBarsHtml = `
+      <div class="five-hour-fill ${fiveHourColorClass}" style="clip-path: inset(0 ${100 - usableLeft}% 0 0 round 9999px);"></div>
+      ${reserveHtml}
+    `;
+  }
 
   const weeklyColorClass = weeklyCritical ? `${id} is-critical` : id;
 
@@ -77,14 +99,32 @@ export function renderPoolCard(id: PoolId, pool: PoolSnapshot, timeline: PoolTim
     const resetPosition = Math.max(0, Math.min(100, timeline.resetPositionPct));
     const usedFraction = (100 - weeklyLeft) / 100;
     const usedBoundary = Math.min(resetPosition, resetPosition * usedFraction);
-    const pacePct = Math.min(resetPosition, resetPosition * Math.max(0, Math.min(100, timeline.expectedUsedPct)) / 100);
+    const dayCount = Math.max(1, timeline.activeDays.length);
+    const todayIdx = timeline.activeDays.findIndex((d) => d.isToday);
+    const paceBoundary =
+      todayIdx >= 0
+        ? ((todayIdx + 1) / dayCount) * 100
+        : (timeline.activeDays.filter((d) => d.isPast).length / dayCount) * 100;
+    const pacePct = Math.min(resetPosition, Math.max(0, paceBoundary));
+    const reserveBoundary = Math.max(0, resetPosition * ((100 - reservePct) / 100));
+    const usableEnd = Math.max(usedBoundary, reserveBoundary);
+    const weeklyReserveHtml = reservePct > 0
+      ? `<div class="week-bar-reserve${usedBoundary > reserveBoundary ? ' is-breached' : ''}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${reserveBoundary}%);" title="Weekly usage reserve: ${reservePct}%"></div>`
+      : '';
+    const weeklyReserveTickHtml = reservePct > 0
+      ? `<div class="reserve-tick" style="left: ${reserveBoundary}%;" title="Weekly reserve (${reservePct}%)"></div>`
+      : '';
 
     const weeklyBarsHtml = isUsed
       ? `
-        <div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${usedBoundary}%);"></div>
+        <div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - usableEnd}% 0 ${usedBoundary}%);"></div>
         <div class="week-bar-fill used" style="clip-path: inset(0 ${100 - usedBoundary}% 0 0);"></div>
+        ${weeklyReserveHtml}
       `
-      : `<div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${usedBoundary}% round 9999px);"></div>`;
+      : `
+        <div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - usableEnd}% 0 ${usedBoundary}% round 9999px);"></div>
+        ${weeklyReserveHtml}
+      `;
 
     const displayDays = timeline.activeDays;
     const dayLabelsHtml = displayDays
@@ -113,6 +153,7 @@ export function renderPoolCard(id: PoolId, pool: PoolSnapshot, timeline: PoolTim
           </div>
           <div class="week-bar-dividers">${dividersHtml}</div>
           <div class="pace-tick" style="left: ${pacePct}%;" title="Expected pace: ${Math.round(pacePct)}%"></div>
+          ${weeklyReserveTickHtml}
           <div class="time-tick today" style="left: ${todayPosition}%;" title="Now ${timeline.todayText}"></div>
           <div class="time-tick reset" style="left: ${resetPosition}%;" title="Reset ${timeline.resetText}"></div>
         </div>
@@ -134,12 +175,24 @@ export function renderPoolCard(id: PoolId, pool: PoolSnapshot, timeline: PoolTim
     `;
   } else if (hasWeeklyPct) {
     const usedBoundary = 100 - weeklyLeft;
+    const reserveBoundary = Math.max(0, 100 - reservePct);
+    const usableEnd = Math.max(usedBoundary, reserveBoundary);
+    const weeklyReserveHtml = reservePct > 0
+      ? `<div class="week-bar-reserve${usedBoundary > reserveBoundary ? ' is-breached' : ''}" style="clip-path: inset(0 0 0 ${reserveBoundary}%);" title="Weekly usage reserve: ${reservePct}%"></div>`
+      : '';
+    const weeklyReserveTickHtml = reservePct > 0
+      ? `<div class="reserve-tick" style="left: ${reserveBoundary}%;" title="Weekly reserve (${reservePct}%)"></div>`
+      : '';
     const weeklyBarsHtml = isUsed
       ? `
-        <div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 0 0 ${usedBoundary}%);"></div>
+        <div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - usableEnd}% 0 ${usedBoundary}%);"></div>
         <div class="week-bar-fill used" style="clip-path: inset(0 ${weeklyLeft}% 0 0);"></div>
+        ${weeklyReserveHtml}
       `
-      : `<div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 0 0 ${usedBoundary}% round 9999px);"></div>`;
+      : `
+        <div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - usableEnd}% 0 ${usedBoundary}% round 9999px);"></div>
+        ${weeklyReserveHtml}
+      `;
 
     const statusText = weeklyLeft >= 100 ? 'Ready · starts on first use' : 'Reset time unavailable';
     const badgeClass = weeklyLeft >= 100 ? 'positive' : 'negative';
@@ -151,6 +204,7 @@ export function renderPoolCard(id: PoolId, pool: PoolSnapshot, timeline: PoolTim
           <div class="week-bar-track">
             ${weeklyBarsHtml}
           </div>
+          ${weeklyReserveTickHtml}
         </div>
         <div class="weekly-bottom-row">
           <span class="weekly-reset-text">${statusText}</span>

@@ -7,7 +7,7 @@
 Track **Gemini** and **Claude & GPT** weekly quota pacing, live **5-hour reset countdowns**, and active model **Context (`CTX`)** usage in a terminal, inside Antigravity, or as an always-on-top floating widget. Quota bars track shared quota buckets, while the CTX card tracks the active conversation's live context window.
 
 ![Antigravity Plugin](https://img.shields.io/badge/Antigravity-Plugin-8b7cf6?style=flat-square)
-![Version](https://img.shields.io/badge/Version-0.2.3-a78bfa?style=flat-square)
+![Version](https://img.shields.io/badge/Version-0.3.0-a78bfa?style=flat-square)
 ![MCP App](https://img.shields.io/badge/MCP-App-60a5fa?style=flat-square)
 ![Tauri v2](https://img.shields.io/badge/Tauri-v2-f97316?style=flat-square&logo=tauri&logoColor=white)
 ![Node >= 22](https://img.shields.io/badge/Node-%3E%3D22-34d399?style=flat-square&logo=node.js&logoColor=white)
@@ -16,8 +16,11 @@ Track **Gemini** and **Claude & GPT** weekly quota pacing, live **5-hour reset c
 
 </div>
 
-## What's New in v0.2.3
+## What's New in v0.3.0
 
+- **Live Antigravity Theme & Accent Sync (v0.3.0)**: The floating widget now mirrors Antigravity's Appearance theme (Light/Dark, presets like Catppuccin, custom colors, and font) via `host-theme.json` with automatic `app_storage.json` fallback, and applies the host `--accent` color to active controls (**Work days**, **Remain / Used**, reserve sliders, active icon buttons, and **Agy** pin) in both the side panel and floating widget.
+- **Weekly & 5h Usage Reserve Bars (v0.3.0)**: Added visual hatched reserve overlays and ticks directly on both the **weekly** and **5-hour** bars, renamed the slider to **Weekly usage reserve**, and added a **5h usage reserve** slider (`0–50%`, default `0%`) in Settings (persisted across both MCP and CLI/floating paths).
+- **Pacing & Layout Polish (v0.3.0)**: Aligned workday pills Sunday-first (`S M T W T F S`) in both surfaces and anchored the `.pace-tick` divider at the end of today's segment (between **Mon** and **Tue** on Monday).
 - **Accurate `CTX` Bucketing Across Model Switches (v0.2.3)**: Replaced in-place per-turn reconciliation in `context-engine.ts` with stateless raw-window projection and persistent per-model base offsets, eliminating the `System & Extensions` ratchet across Plan/Execute model switches and preventing false implicit compactions.
 - **Full Card for Untouched 100% Pools (v0.2.2)**: Keeps the full iOS card layout and weekly bar when a pool has no `resetTime` yet in both the MCP App and floating widget.
 - **Chronological Weekday Pacing (v0.2.1)**: Keeps weekdays in left-to-right chronological order in both **Remain** and **Used** modes and includes today on post-reset same-weekday cycles.
@@ -131,7 +134,7 @@ npm run build:floating
 - **Build**: `npm run build:floating` requires a Rust toolchain (`cargo`) and runs `build:server`, `build:floating:ui`, and `cargo build --release --manifest-path floating/src-tauri/Cargo.toml`.
 - **Terminal launch**: `./bin/usage-gauge-floating` forwards arguments such as `--data_dir=...` to the binary. Set `USAGE_GAUGE_FLOATING_BIN` to override binary discovery.
 - **Usage Gauge pane toggle**: Click the floating toggle button in the **Usage Gauge** pane to open or close the widget via the app-only MCP tool `toggle_floating_gauge`. The launcher tracks the running process in `<dataDir>/floating.pid`.
-- **Controls**: Defaults to the `7d` (weekly) limit in the pill (`7d` / `5h` toggle persisted in local storage), drag by the `⋮⋮` six-dot grip or header bar, click the pill to expand into the **CTX** + pacing cards (collapse via `^`), switch between **Remain** and **Used** (or click `% left` / `% used` on a card), open `⚙` for **Work days** and the weekly **Reserve** slider (`0–50%`, default `0%`), toggle the pin button (`Agy` / `All`) for Antigravity-only (default) vs. all-apps always-on-top mode, and auto-refresh quotas every 60 seconds (plus 5s cached context polling when expanded).
+- **Controls**: Defaults to the `7d` (weekly) limit in the pill (`7d` / `5h` toggle persisted in local storage), drag by the `⋮⋮` six-dot grip or header bar, click the pill to expand into the **CTX** + pacing cards (collapse via `^`), switch between **Remain** and **Used** (or click `% left` / `% used` on a card), open `⚙` for **Work days**, **Weekly usage reserve** (`0–50%`, default `0%`), and **5h usage reserve** (`0–50%`, default `0%`), toggle the pin button (`Agy` / `All`) for Antigravity-only (default) vs. all-apps always-on-top mode, and auto-refresh quotas every 60 seconds (plus 5s cached context and theme polling).
 
 ## Experimental model menu overlay
 

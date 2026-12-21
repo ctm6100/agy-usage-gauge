@@ -283,4 +283,55 @@ describe('computePoolTimeline', () => {
     assert.ok(html.includes('Ready · starts on first use'));
     assert.ok(!html.includes('Reset unavailable'));
   });
+
+  it('renders weekly and 5h reserve overlays and ticks when reserves are positive', () => {
+    const now = new Date(2026, 11, 21, 14, 0);
+    const pool = createSnapshotFromCountdown('gemini', 'Gemini', 70, 3, 0, 80, now);
+    const timeline = computePoolTimeline(pool, { ...DEFAULT_CONFIG, reservePct: 20, fiveHourReservePct: 15 }, now);
+    assert.ok(timeline);
+
+    const htmlZero = renderPoolCard('gemini', pool, timeline, 'remaining', {
+      now: now.toISOString(),
+      source: 'live',
+      poolSources: { gemini: 'live', claude: 'live' },
+      config: { reservePct: 0, fiveHourReservePct: 0 },
+    });
+    assert.ok(!htmlZero.includes('week-bar-reserve'));
+    assert.ok(!htmlZero.includes('reserve-tick'));
+    assert.ok(!htmlZero.includes('five-hour-reserve'));
+
+    const htmlReserved = renderPoolCard('gemini', pool, timeline, 'used', {
+      now: now.toISOString(),
+      source: 'live',
+      poolSources: { gemini: 'live', claude: 'live' },
+      config: { reservePct: 20, fiveHourReservePct: 15 },
+    });
+    assert.ok(htmlReserved.includes('week-bar-reserve'));
+    assert.ok(htmlReserved.includes('reserve-tick'));
+    assert.ok(htmlReserved.includes('five-hour-reserve'));
+    assert.ok(htmlReserved.includes('five-hour-reserve-tick'));
+  });
+
+  it('places pace-tick at the end of today (between Mon and Tue on Monday)', () => {
+    const now = new Date(2026, 11, 21, 22, 0); // Mon Dec 21, 2026
+    const resetAt = new Date(2026, 11, 27, 14, 22); // Sun Dec 27, 2026
+    const pool = {
+      id: 'gemini' as const,
+      name: 'Gemini',
+      weeklyLeft: 68,
+      resetAt: resetAt.toISOString(),
+      fiveHourLeft: 88,
+      capturedAt: now.toISOString(),
+    };
+    const timeline = computePoolTimeline(pool, DEFAULT_CONFIG, now);
+    assert.ok(timeline);
+    assert.deepEqual(timeline.activeDays.map((d) => d.label.slice(0, 3)), ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
+
+    const html = renderPoolCard('gemini', pool, timeline, 'used', {
+      now: now.toISOString(),
+      source: 'live',
+      poolSources: { gemini: 'live', claude: 'live' },
+    });
+    assert.ok(html.includes('class="pace-tick" style="left: 20%;"'));
+  });
 });

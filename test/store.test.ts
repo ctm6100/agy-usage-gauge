@@ -13,13 +13,16 @@ describe('sanitizeConfig', () => {
       workStartHour: 18,
       workEndHour: 9, // invalid: start >= end, falls back to base
       reservePct: 80,
+      fiveHourReservePct: 75,
       holidays: ['2026-12-25', '2026-12-25', 'invalid-date', '2026-01-01'],
     });
     assert.deepEqual(cfg.workDays, [1, 5]);
     assert.equal(cfg.workStartHour, 9);
     assert.equal(cfg.workEndHour, 18);
     assert.equal(cfg.reservePct, 50);
+    assert.equal(cfg.fiveHourReservePct, 50);
     assert.deepEqual(cfg.holidays, ['2026-01-01', '2026-12-25']);
+    assert.equal(sanitizeConfig({}).fiveHourReservePct, 0);
   });
 });
 
@@ -41,6 +44,7 @@ describe('UsageStore', () => {
     assert.equal(state.pools.gemini.weeklyLeft, null);
     assert.equal(state.pools.claude.weeklyLeft, null);
     assert.deepEqual(state.config.workDays, [1, 2, 3, 4, 5]);
+    assert.equal(state.config.fiveHourReservePct, 0);
   });
 
   it('persists config updates and syncs state', () => {

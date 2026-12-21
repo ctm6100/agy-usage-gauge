@@ -15,6 +15,7 @@ export const DEFAULT_CONFIG: UsageConfig = {
   prorateToday: false,
   colorMode: 'remaining',
   reservePct: 0,
+  fiveHourReservePct: 0,
   holidays: [],
 };
 
@@ -121,6 +122,12 @@ export function sanitizeConfig(
       : base.reservePct;
   const reservePct = Math.max(0, Math.min(50, rawReserve));
 
+  const rawFiveHourReserve =
+    typeof patch.fiveHourReservePct === 'number' && Number.isFinite(patch.fiveHourReservePct)
+      ? patch.fiveHourReservePct
+      : base.fiveHourReservePct;
+  const fiveHourReservePct = Math.max(0, Math.min(50, rawFiveHourReserve));
+
   const rawHolidays = Array.isArray(patch.holidays) ? patch.holidays : base.holidays;
   const holidays = Array.from(
     new Set(rawHolidays.filter((h) => typeof h === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(h))),
@@ -133,6 +140,7 @@ export function sanitizeConfig(
     prorateToday,
     colorMode,
     reservePct,
+    fiveHourReservePct,
     holidays,
   };
 }

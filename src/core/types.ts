@@ -15,8 +15,10 @@ export interface UsageConfig {
   prorateToday: boolean;
   /** Gauge color mode. Default 'remaining'. */
   colorMode: ColorMode;
-  /** Reserve percentage (0..50) kept untouched. Default 0. */
+  /** Weekly reserve percentage (0..50) kept untouched. Default 0. */
   reservePct: number;
+  /** 5-hour reserve percentage (0..50) kept untouched. Default 0. */
+  fiveHourReservePct: number;
   /** Local dates (YYYY-MM-DD) excluded from work days. Default []. */
   holidays: string[];
 }
@@ -105,6 +107,12 @@ export interface HistoryEntry {
 
 export type GaugeSource = 'live' | 'partial' | 'cached' | 'unavailable';
 
+export interface HostThemeSnapshot {
+  theme?: 'dark' | 'light';
+  variables: Record<string, string>;
+  updatedAt?: string;
+}
+
 export type ContextBucketKey = 'messages' | 'replies' | 'tools' | 'system';
 
 export interface ContextBucket {
@@ -152,4 +160,5 @@ export interface StructuredGaugePayload {
   lastSyncedAt?: string;
   freshBuckets?: Partial<Record<PoolId | DedicatedPoolSnapshot['id'], QuotaWindow[]>>;
   context?: ContextSummary | null;
+  hostTheme?: HostThemeSnapshot | null;
 }

@@ -196,3 +196,20 @@ test('standalone --cached returns saved snapshot without live refresh and combin
   assert.equal(payload.pools.claude.weeklyLeft, 62);
   assert.equal(payload.pools.claude.fiveHourLeft, 91);
 });
+
+test('standalone --save-config persists reservePct and fiveHourReservePct', posix, async (t) => {
+  const { dir, run } = setup(t);
+  const dataDir = path.join(dir, 'save-config');
+  const res = await run([
+    `--data_dir=${dataDir}`,
+    '--save-config={"reservePct":15,"fiveHourReservePct":20}',
+  ]);
+  assert.equal(res.stderr, '');
+  const payload = JSON.parse(res.stdout);
+  assert.equal(payload.config.reservePct, 15);
+  assert.equal(payload.config.fiveHourReservePct, 20);
+
+  const reloaded = new UsageStore(dataDir);
+  assert.equal(reloaded.getConfig().reservePct, 15);
+  assert.equal(reloaded.getConfig().fiveHourReservePct, 20);
+});
