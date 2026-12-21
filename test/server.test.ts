@@ -237,7 +237,7 @@ describe('agy-usage-gauge MCP server', () => {
       assert.ok(content.innerHTML.includes('title="Now 12:01"'));
       assert.match(content.innerHTML, /52% · Cached/);
       const after = content.innerHTML.match(/class="time-tick today" style="left: ([\d.]+)%/);
-      assert.ok(before && after && Number(after[1]) < Number(before[1]));
+      assert.ok(before && after && Number(after[1]) > Number(before[1]));
       const host = elements.find((element) => element.style.top !== undefined);
       assert.equal(host?.style.top, '592px');
       listeners.get('keydown')?.({ key: 'Escape' });

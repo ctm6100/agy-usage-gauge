@@ -278,19 +278,13 @@ function renderPoolCard(
   const deltaSign = deltaRounded >= 0 ? '+' : '';
   const deltaClass = deltaRounded >= 0 ? 'positive' : 'negative';
 
-  const todayPosition = isUsed ? timeline.todayPositionPct : 100 - timeline.todayPositionPct;
-  const resetPosition = Math.max(
-    0,
-    Math.min(100, isUsed ? timeline.resetPositionPct : 100 - timeline.resetPositionPct),
-  );
-  const activeStart = isUsed ? 0 : resetPosition;
-  const activeEnd = isUsed ? resetPosition : 100;
-  const activeWidth = activeEnd - activeStart;
-  const quotaBoundary = Math.min(activeEnd, activeStart + (activeWidth * weeklyPct) / 100);
-  const expectedPct = isUsed ? timeline.expectedUsedPct : timeline.expectedRemainingPct;
+  const todayPosition = Math.max(0, Math.min(100, timeline.todayPositionPct));
+  const resetPosition = Math.max(0, Math.min(100, timeline.resetPositionPct));
+  const usedFraction = (100 - weeklyLeft) / 100;
+  const usedBoundary = Math.min(resetPosition, resetPosition * usedFraction);
   const pacePct = Math.min(
-    activeEnd,
-    activeStart + (activeWidth * Math.max(0, Math.min(100, expectedPct))) / 100,
+    resetPosition,
+    (resetPosition * Math.max(0, Math.min(100, timeline.expectedUsedPct))) / 100,
   );
 
   const fiveHourColorClass = fiveHourCritical ? `${id} is-critical` : id;
@@ -305,10 +299,10 @@ function renderPoolCard(
   const weeklyColorClass = weeklyCritical ? `${id} is-critical` : id;
   const weeklyBarsHtml = isUsed
     ? `
-      <div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${quotaBoundary}%);"></div>
-      <div class="week-bar-fill used" style="clip-path: inset(0 ${100 - quotaBoundary}% 0 0);"></div>
+      <div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${usedBoundary}%);"></div>
+      <div class="week-bar-fill used" style="clip-path: inset(0 ${100 - usedBoundary}% 0 0);"></div>
     `
-    : `<div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - quotaBoundary}% 0 ${resetPosition}% round 9999px);"></div>`;
+    : `<div class="week-bar-fill ${weeklyColorClass}" style="clip-path: inset(0 ${100 - resetPosition}% 0 ${usedBoundary}% round 9999px);"></div>`;
 
   const dividersHtml = timeline.activeDays.map(() => '<div class="week-bar-seg"></div>').join('');
 

@@ -195,7 +195,7 @@ describe('computePoolTimeline', () => {
     assert.equal(updated.source, 'cached');
   });
 
-  it('reverses remaining day order and marker positions but preserves used order', () => {
+  it('keeps chronological day order and marker positions in both remain and used modes', () => {
     const now = new Date(2026, 11, 9, 12, 0);
     const pool = createSnapshotFromCountdown('gemini', 'Gemini', 50, 2, 4, 70, now);
     const timeline = computePoolTimeline(pool, DEFAULT_CONFIG, now);
@@ -203,9 +203,10 @@ describe('computePoolTimeline', () => {
     const remaining = renderPoolCard('gemini', pool, timeline, 'remaining', { now: now.toISOString() });
     const used = renderPoolCard('gemini', pool, timeline, 'used', { now: now.toISOString() });
     const labels = (html: string) => [...html.matchAll(/class="week-day-label[^"]*"[^>]*>([^<]+)<\/span>/g)].map((match) => match[1]);
-    assert.deepEqual(labels(remaining), ['Fri', 'Thu', 'Wed', 'Tue', 'Mon']);
+    assert.deepEqual(labels(remaining), ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
     assert.deepEqual(labels(used), ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
-    assert.match(remaining, new RegExp(`class="time-tick today" style="left: ${100 - timeline.todayPositionPct}%;"`));
+    assert.match(remaining, new RegExp(`class="time-tick today" style="left: ${timeline.todayPositionPct}%;"`));
+    assert.match(remaining, new RegExp(`class="time-tick reset" style="left: ${timeline.resetPositionPct}%;"`));
     assert.match(used, new RegExp(`class="time-tick reset" style="left: ${timeline.resetPositionPct}%;"`));
     assert.ok(remaining.indexOf('today-badge') > remaining.indexOf('week-bar-wrap'));
     assert.ok(remaining.includes('<span class="tl-dot today"></span>Now</span>'));
@@ -227,10 +228,36 @@ describe('computePoolTimeline', () => {
       const current = { ...pool, weeklyLeft: left };
       const remaining = clip(renderPoolCard('claude', current, timeline, 'remaining', { now: now.toISOString() }));
       const used = clip(renderPoolCard('claude', current, timeline, 'used', { now: now.toISOString() }));
-      assert.ok(Math.abs(remaining.left - (100 - timeline.resetPositionPct)) < 1e-8);
+      const expectedLeft = timeline.resetPositionPct * (100 - left) / 100;
+      assert.ok(Math.abs(remaining.right - timeline.resetPositionPct) < 1e-8);
+      assert.ok(Math.abs(remaining.left - expectedLeft) < 1e-8);
       assert.ok(Math.abs((remaining.right - remaining.left) - timeline.resetPositionPct * left / 100) < 1e-8);
       assert.ok(Math.abs(used.right - timeline.resetPositionPct) < 1e-8);
+      assert.ok(Math.abs(used.left - expectedLeft) < 1e-8);
       assert.ok(Math.abs((used.right - used.left) - timeline.resetPositionPct * left / 100) < 1e-8);
     }
+  });
+
+  it('includes today on post-reset same-weekday cycles when today is a workday', () => {
+    const now = new Date(2026, 11, 20, 14, 32); // Sun Dec 20
+    const resetAt = new Date(2026, 11, 27, 14, 22); // Sun Dec 27 (resetDayOffset = 7)
+    const pool = createSnapshotFromCountdown('gemini', 'Gemini', 100, 7, 0, 78, now);
+    pool.resetAt = resetAt.toISOString();
+
+    const allDays = computePoolTimeline(pool, { ...DEFAULT_CONFIG, workDays: [0, 1, 2, 3, 4, 5, 6] }, now);
+    assert.ok(allDays);
+    assert.deepEqual(allDays.activeDays.map((d) => d.label.slice(0, 3)), ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
+    assert.equal(allDays.activeDays[0].isToday, true);
+    assert.equal(allDays.activeDays[7].isResetDay, true);
+    assert.ok(allDays.todayPositionPct > 0 && allDays.todayPositionPct < 12.5);
+    assert.ok(allDays.resetPositionPct > 87.5 && allDays.resetPositionPct < 100);
+
+    const rendered = renderPoolCard('gemini', pool, allDays, 'remaining', { now: now.toISOString() });
+    const labels = [...rendered.matchAll(/class="week-day-label[^"]*"[^>]*>([^<]+)<\/span>/g)].map((match) => match[1]);
+    assert.deepEqual(labels, ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
+
+    const weekdaysOnly = computePoolTimeline(pool, { ...DEFAULT_CONFIG, workDays: [1, 2, 3, 4, 5] }, now);
+    assert.ok(weekdaysOnly);
+    assert.deepEqual(weekdaysOnly.activeDays.map((d) => d.label.slice(0, 3)), ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
   });
 });

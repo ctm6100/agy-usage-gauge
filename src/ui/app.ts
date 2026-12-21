@@ -32,7 +32,7 @@ let floatingOpen = false;
 let floatingNotice: string | null = null;
 
 const root = document.getElementById('app') as HTMLElement;
-const app = new App({ name: 'agy-usage-gauge', version: '0.2.0' });
+const app = new App({ name: 'agy-usage-gauge', version: '0.2.1' });
 
 function applyHostContext(ctx: ReturnType<App['getHostContext']>) {
   if (!ctx) return;

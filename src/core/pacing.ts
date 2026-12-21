@@ -78,7 +78,7 @@ export function computePoolTimeline(
   const resetMidnight = new Date(resetDate.getFullYear(), resetDate.getMonth(), resetDate.getDate());
   const resetDayOffset = Math.round((resetMidnight.getTime() - todayMidnight.getTime()) / 86_400_000);
 
-  const cycleStartOffset = resetDayOffset - 6;
+  const cycleStartOffset = Math.min(0, resetDayOffset - 6);
   const cycleStartDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + cycleStartOffset);
   const cycleRange = `${formatShortDate(cycleStartDate)} - ${formatShortDate(resetDate)}`;
 
