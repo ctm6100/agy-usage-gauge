@@ -7,7 +7,7 @@
 Track **Gemini** and **Claude & GPT** weekly quota pacing, live **5-hour reset countdowns**, and active model **Context (`CTX`)** usage in a terminal, inside Antigravity, or as an always-on-top floating widget. Quota bars track shared quota buckets, while the CTX card tracks the active conversation's live context window.
 
 ![Antigravity Plugin](https://img.shields.io/badge/Antigravity-Plugin-8b7cf6?style=flat-square)
-![Version](https://img.shields.io/badge/Version-0.2.0-a78bfa?style=flat-square)
+![Version](https://img.shields.io/badge/Version-0.2.3-a78bfa?style=flat-square)
 ![MCP App](https://img.shields.io/badge/MCP-App-60a5fa?style=flat-square)
 ![Tauri v2](https://img.shields.io/badge/Tauri-v2-f97316?style=flat-square&logo=tauri&logoColor=white)
 ![Node >= 22](https://img.shields.io/badge/Node-%3E%3D22-34d399?style=flat-square&logo=node.js&logoColor=white)
@@ -16,9 +16,12 @@ Track **Gemini** and **Claude & GPT** weekly quota pacing, live **5-hour reset c
 
 </div>
 
-## What's New in v0.2.0
+## What's New in v0.2.3
 
-- **Live Context (`CTX`) & Active Model Card**: Displays the active Antigravity model (with 10 dedicated model icons and color-matched ring palettes), context usage percentage and `used / limit` ratio, 4-segment breakdown (**Conversation Messages**, **Agent Replies**, **Tool Calls**, **System & Extensions**), cache hit rate, compaction savings, and a collapsible **Details** section (`skills`, `MCP` count, session cache rate, and top 5 tools). Reads local transcripts and read-only SQLite metadata with zero extra runtime dependencies.
+- **Accurate `CTX` Bucketing Across Model Switches (v0.2.3)**: Replaced in-place per-turn reconciliation in `context-engine.ts` with stateless raw-window projection and persistent per-model base offsets, eliminating the `System & Extensions` ratchet across Plan/Execute model switches and preventing false implicit compactions.
+- **Full Card for Untouched 100% Pools (v0.2.2)**: Keeps the full iOS card layout and weekly bar when a pool has no `resetTime` yet in both the MCP App and floating widget.
+- **Chronological Weekday Pacing (v0.2.1)**: Keeps weekdays in left-to-right chronological order in both **Remain** and **Used** modes and includes today on post-reset same-weekday cycles.
+- **Live Context (`CTX`) & Active Model Card (v0.2.0)**: Displays the active Antigravity model (with 10 dedicated model icons and color-matched ring palettes), context usage percentage and `used / limit` ratio, 4-segment breakdown (**Conversation Messages**, **Agent Replies**, **Tool Calls**, **System & Extensions**), cache hit rate, compaction savings, and a collapsible **Details** section (`skills`, `MCP` count, session cache rate, and top 5 tools). Reads local transcripts and read-only SQLite metadata with zero extra runtime dependencies.
 - **5-Hour Live Countdown & Exhausted State**: Live ticking `5h` reset timer next to the 5-hour bar; exhausted `0%` limits display a muted grey bar, `—`, and clock `—`.
 - **Critical Warnings & Quick Toggle**: Turns red when quota drops below `10%` remaining (`> 90%` used) or context reaches `>= 90%`. Click the `% left` / `% used` readout on any card to toggle modes.
 - **Streamlined Settings & Toolbar**: Settings drawer simplified to work days and a sleek weekly **Reserve** slider (`0–50%`, default `0%`). Expanded floating toolbar cleaned up (`⋮⋮` drag grip, `^`, `Remain | Used`, `↻`, `⚙`, pin `Agy`/`All`, `×`).
@@ -58,6 +61,24 @@ CLI mode requires a signed-in Antigravity `agy` executable on `PATH` (on Unix, `
 
 ## Install Plugin
 
+### 1. Install with the CLI · macOS and Linux
+
+```bash
+agy plugin install https://github.com/ctm6100/antigravity-usage-gauge
+```
+
+Restart Antigravity. In the conversation’s Overview panel, open **Plugins → Usage Gauge** to launch it in the side panel. If the plugin is disabled, run `agy plugin enable agy-usage-gauge` and restart the app.
+
+### 2. Ask your Antigravity agent · macOS and Linux
+
+Copy this into an Antigravity conversation and approve the terminal command when prompted.
+
+```text
+Install Usage Gauge by running agy plugin install https://github.com/ctm6100/antigravity-usage-gauge, then tell me where to open its panel.
+```
+
+### 3. Install from local clone (development)
+
 ```bash
 ./scripts/install-plugin.sh
 ```
@@ -79,8 +100,8 @@ hook environments. Self-signed HTTPS is accepted only for loopback connections.
 The gauge shows live, cached, or unavailable status per quota window. Missing windows are
 unavailable, not zero. Dedicated Argon and Carbon pools reported in the quota summary are
 displayed separately; pacing is currently available only for the shared Gemini and Claude & GPT pools.
-The interface shows cached data first, then refreshes it in the background. In Remain
-mode, future working days appear on the left; Used mode runs chronologically. Now and
+The interface shows cached data first, then refreshes it in the background. Both Remain and Used
+modes run chronologically from left to right. Now and
 Reset markers show their local time within each included day. Now advances automatically;
 on excluded dates, both markers are pinned to the nearest working-day boundary.
 Weekly quota fill is scaled to the part of the timeline before reset.
