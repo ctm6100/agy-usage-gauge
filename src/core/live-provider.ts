@@ -1,28 +1,32 @@
 import path from 'node:path';
 import { createContextEngine } from './context-engine.js';
 import { readHostTheme } from './host-theme.js';
+import { createNanoBananaTracker } from './nano-banana.js';
 import { LocalSnapshotProvider } from './provider.js';
 import { BUCKET_FIELDS, isoTimestamp, POOL_IDS, QUOTA_WINDOWS, quotaPercent } from './quota-buckets.js';
 import { fetchQuota, resolveQuotaSource, type QuotaRefreshOptions } from './quota-source.js';
 import type { UsageStore } from './store.js';
-import type { ContextSummary, GaugeSource, PoolId, PoolSnapshot, StructuredGaugePayload } from './types.js';
+import type { ContextSummary, GaugeSource, NanoBananaStatus, PoolId, PoolSnapshot, StructuredGaugePayload } from './types.js';
 
 export { fetchLiveQuotaSummary, parseQuotaSummaryResponse, type LiveQuotaOptions } from './quota-source.js';
 
 export type HybridLiveProviderOptions = Omit<QuotaRefreshOptions, 'now'> & {
   contextReader?: () => ContextSummary | null;
   disableContext?: boolean;
+  nanoBananaReader?: (now?: Date) => NanoBananaStatus | null;
+  disableNanoBanana?: boolean;
 };
 
 export class HybridLiveProvider extends LocalSnapshotProvider {
   private readonly liveOptions: Omit<QuotaRefreshOptions, 'now'>;
   private readonly contextReader: (() => ContextSummary | null) | null;
+  private readonly nanoBananaReader: ((now?: Date) => NanoBananaStatus | null) | null;
   private readonly dataDir: string;
 
   constructor(store: UsageStore, options: HybridLiveProviderOptions = {}) {
     super(store);
     this.dataDir = store.getDataDir();
-    const { contextReader, disableContext, ...liveOptions } = options;
+    const { contextReader, disableContext, nanoBananaReader, disableNanoBanana, ...liveOptions } = options;
     this.liveOptions = { ...liveOptions, source: liveOptions.source ?? resolveQuotaSource() };
     if (disableContext) {
       this.contextReader = null;
@@ -34,12 +38,29 @@ export class HybridLiveProvider extends LocalSnapshotProvider {
       });
       this.contextReader = () => engine.readCurrent();
     }
+    if (disableNanoBanana) {
+      this.nanoBananaReader = null;
+    } else if (nanoBananaReader) {
+      this.nanoBananaReader = nanoBananaReader;
+    } else {
+      const tracker = createNanoBananaTracker();
+      this.nanoBananaReader = (now?: Date) => tracker.readCurrent(now);
+    }
   }
 
   private readContext(): ContextSummary | null {
     if (!this.contextReader) return null;
     try {
       return this.contextReader();
+    } catch {
+      return null;
+    }
+  }
+
+  private readNanoBanana(now: Date): NanoBananaStatus | null {
+    if (!this.nanoBananaReader) return null;
+    try {
+      return this.nanoBananaReader(now);
     } catch {
       return null;
     }
@@ -58,6 +79,7 @@ export class HybridLiveProvider extends LocalSnapshotProvider {
       source: hasData ? 'cached' : 'unavailable',
       poolSources,
       context: this.readContext(),
+      nanoBanana: this.readNanoBanana(now),
       hostTheme: readHostTheme(this.dataDir),
     };
   }

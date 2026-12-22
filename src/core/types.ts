@@ -19,6 +19,8 @@ export interface UsageConfig {
   reservePct: number;
   /** 5-hour reserve percentage (0..50) kept untouched. Default 0. */
   fiveHourReservePct: number;
+  /** Whether to show Nano Banana status in the Gemini card and floating pill. Default true. */
+  showNanoBanana: boolean;
   /** Local dates (YYYY-MM-DD) excluded from work days. Default []. */
   holidays: string[];
 }
@@ -148,6 +150,26 @@ export interface ContextSummary {
   etag: string;
 }
 
+export type NanoBananaState =
+  | 'ready'
+  | 'quota_reached'
+  | 'server_busy'
+  | 'error'
+  | 'blocked';
+
+export interface NanoBananaStatus {
+  state: NanoBananaState;
+  model?: string;
+  resetAt?: string;
+  lastEventAt?: string;
+  quotaScope?: 'image_bucket' | 'baseline';
+  httpStatus?: number;
+  errorCode?: string;
+  detail?: string;
+  recentCalls5h: number;
+  etag: string;
+}
+
 export interface StructuredGaugePayload {
   now: string;
   config: UsageConfig;
@@ -160,5 +182,6 @@ export interface StructuredGaugePayload {
   lastSyncedAt?: string;
   freshBuckets?: Partial<Record<PoolId | DedicatedPoolSnapshot['id'], QuotaWindow[]>>;
   context?: ContextSummary | null;
+  nanoBanana?: NanoBananaStatus | null;
   hostTheme?: HostThemeSnapshot | null;
 }

@@ -10,10 +10,13 @@ import type {
   UsageConfig,
 } from '../../src/core/types.js';
 import { renderContextCard } from '../../src/ui/context-card.js';
-import { CLAUDE_ICON, GEMINI_ICON } from '../../src/ui/icons.js';
+import { CLAUDE_ICON, GEMINI_ICON, NEON_BANANA_ICON } from '../../src/ui/icons.js';
+import { renderNanoBananaFooter, renderNanoBananaPillDot } from '../../src/ui/nano-banana-row.js';
 
 const PILL_WIDTH = 348;
 const PILL_HEIGHT = 48;
+const PILL_COLLAPSE_DELAY_MS = 750;
+const PILL_EXPAND_DELAY_MS = 300;
 const EXPANDED_WIDTH = 368;
 const AUTO_REFRESH_MS = 60_000;
 const CONTEXT_POLL_MS = 5_000;
@@ -75,6 +78,7 @@ function savePillWindow(win: PillWindow) {
 
 interface WidgetState {
   expanded: boolean;
+  pillCompact: boolean;
   pinMode: PinMode;
   pillWindow: PillWindow;
   settingsOpen: boolean;
@@ -87,6 +91,7 @@ interface WidgetState {
 
 const state: WidgetState = {
   expanded: false,
+  pillCompact: false,
   pinMode: 'antigravity',
   pillWindow: loadSavedPillWindow(),
   settingsOpen: false,
@@ -96,6 +101,53 @@ const state: WidgetState = {
   colorMode: null,
   payload: null,
 };
+
+let pillHovered = false;
+let pillCollapseTimer: number | null = null;
+let pillExpandTimer: number | null = null;
+
+function clearPillHoverTimers() {
+  if (pillCollapseTimer !== null) {
+    window.clearTimeout(pillCollapseTimer);
+    pillCollapseTimer = null;
+  }
+  if (pillExpandTimer !== null) {
+    window.clearTimeout(pillExpandTimer);
+    pillExpandTimer = null;
+  }
+}
+
+function applyPillCompactClass(compact: boolean) {
+  state.pillCompact = compact;
+  const shell = document.getElementById('app');
+  if (shell && !state.expanded) {
+    shell.classList.toggle('is-pill-compact', compact);
+  }
+}
+
+function schedulePillCollapse() {
+  clearPillHoverTimers();
+  if (!state.expanded && !pillHovered && !state.pillCompact) {
+    pillCollapseTimer = window.setTimeout(() => {
+      pillCollapseTimer = null;
+      if (!state.expanded && !pillHovered) {
+        applyPillCompactClass(true);
+      }
+    }, PILL_COLLAPSE_DELAY_MS);
+  }
+}
+
+function schedulePillExpand() {
+  clearPillHoverTimers();
+  if (!state.expanded && pillHovered && state.pillCompact) {
+    pillExpandTimer = window.setTimeout(() => {
+      pillExpandTimer = null;
+      if (!state.expanded && pillHovered) {
+        applyPillCompactClass(false);
+      }
+    }, PILL_EXPAND_DELAY_MS);
+  }
+}
 
 function escapeHtml(text: string): string {
   return text
@@ -210,15 +262,21 @@ function formatFiveHourCountdown(resetAt: string | undefined, nowMs = Date.now()
 
 function tickFiveHourTimers() {
   const nowMs = Date.now();
+  let nbExpired = false;
   document.querySelectorAll<HTMLElement>('[data-five-hour-reset]').forEach((el) => {
     const text = formatFiveHourCountdown(el.dataset.fiveHourReset, nowMs);
     const label = el.querySelector('.five-hour-timer-text');
     if (text === null) {
       el.style.display = 'none';
+      if (el.dataset.nbReset === '1') nbExpired = true;
     } else if (label) {
       label.textContent = text;
     }
   });
+  if (nbExpired && state.payload) {
+    state.payload = { ...state.payload, now: new Date(nowMs).toISOString() };
+    render();
+  }
 }
 
 function renderFiveHourTimer(resetAt: string | undefined): string {
@@ -411,7 +469,7 @@ function renderPoolCard(
                        <span class="five-hour-timer is-empty">${CLOCK_SVG}<span>—</span></span>`
                     : `<div class="five-hour-track">${fiveHourBarsHtml}</div>
                        <span class="five-hour-pct${fiveHourCritical ? ' is-critical' : ''}">${fiveHourPct}%</span>
-                       ${renderFiveHourTimer(pool.fiveHourResetAt)}`
+                       ${renderFiveHourTimer(fiveHourLeft >= 100 ? undefined : pool.fiveHourResetAt)}`
               }
             </div>
           </div>
@@ -423,6 +481,7 @@ function renderPoolCard(
       </div>
 
       ${weeklySectionHtml}
+      ${id === 'gemini' && payload.config?.showNanoBanana !== false ? renderNanoBananaFooter(payload.nanoBanana, Date.parse(payload.now) || Date.now(), { showCalls: false }) : ''}
     </article>
   `;
 }
@@ -465,16 +524,21 @@ const CLOSE_SVG =
 const GRIP_SVG =
   '<svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1"/><circle cx="7" cy="3" r="1"/><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="3" cy="11" r="1"/><circle cx="7" cy="11" r="1"/></svg>';
 
-let lastWindowSize: { width: number; height: number } | null = null;
+let lastWindowSize: { width: number; height: number; expanded: boolean } | null = null;
 let refreshInFlight = false;
 let contextPollInFlight = false;
 
-function requestWindowSize(width: number, height: number) {
-  if (lastWindowSize && lastWindowSize.width === width && lastWindowSize.height === height) {
+function requestWindowSize(width: number, height: number, expanded: boolean) {
+  if (
+    lastWindowSize &&
+    lastWindowSize.width === width &&
+    lastWindowSize.height === height &&
+    lastWindowSize.expanded === expanded
+  ) {
     return;
   }
-  lastWindowSize = { width, height };
-  void invokeTauri('set_widget_size', { width, height }).catch(() => {
+  lastWindowSize = { width, height, expanded };
+  void invokeTauri('set_widget_size', { width, height, expanded }).catch(() => {
     lastWindowSize = null;
   });
 }
@@ -483,12 +547,12 @@ function syncWindowSize() {
   const shell = document.getElementById('app');
   if (!shell) return;
   if (!state.expanded) {
-    requestWindowSize(PILL_WIDTH, PILL_HEIGHT);
+    requestWindowSize(PILL_WIDTH, PILL_HEIGHT, false);
     return;
   }
   requestAnimationFrame(() => {
     const height = Math.max(140, Math.min(900, Math.ceil(shell.getBoundingClientRect().height)));
-    requestWindowSize(EXPANDED_WIDTH, height);
+    requestWindowSize(EXPANDED_WIDTH, height, true);
   });
 }
 
@@ -497,7 +561,9 @@ function render() {
   if (!shell) return;
 
   const colorMode: ColorMode = state.colorMode ?? state.payload?.config.colorMode ?? 'remaining';
-  shell.className = `widget-shell ${state.expanded ? 'is-expanded' : 'is-pill'}`;
+  shell.className = state.expanded
+    ? 'widget-shell is-expanded'
+    : `widget-shell is-pill${state.pillCompact ? ' is-pill-compact' : ''}`;
 
   const winLabel = state.pillWindow === '5h' ? '5h' : '7d';
 
@@ -518,8 +584,11 @@ function render() {
       <span class="pill-drag-grip" data-tauri-drag-region title="Drag widget">${GRIP_SVG}</span>
       <button class="pill-summary-btn" id="pill-toggle-btn" title="Expand Usage Gauge">
         <span class="pill-pool">
-          <span class="pill-avatar-ring gemini">
-            <img class="pill-avatar-img" src="${GEMINI_ICON}" alt="Gemini" />
+          <span class="pill-avatar-wrap">
+            <span class="pill-avatar-ring gemini">
+              <img class="pill-avatar-img" src="${GEMINI_ICON}" alt="Gemini" />
+            </span>
+            ${state.payload?.config.showNanoBanana !== false ? renderNanoBananaPillDot(state.payload?.nanoBanana) : ''}
           </span>
           ${renderPillBar('gemini', geminiPool, geminiTimeline, state.pillWindow, colorMode)}
           <span class="pill-pct${geminiCrit ? ' is-critical' : ''}">${geminiPct}</span>
@@ -578,6 +647,7 @@ function render() {
     const reserveFillPct = (reservePct / 50) * 100;
     const fiveHourReservePct = state.payload?.config.fiveHourReservePct ?? 0;
     const fiveHourReserveFillPct = (fiveHourReservePct / 50) * 100;
+    const showNanoBanana = state.payload?.config.showNanoBanana ?? true;
     const workDayPillsHtml = DAY_PILLS.map((d) => {
       const active = workDays.includes(d.dow);
       return `<button class="day-pill${active ? ' active' : ''}" data-dow="${d.dow}" type="button">${d.label}</button>`;
@@ -604,6 +674,13 @@ function render() {
               <input id="cfg-five-hour-reserve" class="reserve-slider" type="range" min="0" max="50" step="1" value="${fiveHourReservePct}" style="--pct: ${fiveHourReserveFillPct}%;" aria-label="5h usage reserve percentage" />
               <span class="reserve-value" id="cfg-five-hour-reserve-val">${fiveHourReservePct}%</span>
             </div>
+          </div>
+          <div class="setting-row nb-setting-row${showNanoBanana ? ' is-active' : ''}">
+            <span class="setting-label nb-setting-label">
+              <span class="nb-setting-icon"><img src="${NEON_BANANA_ICON}" alt="" /></span>
+              <span>Nano Banana status</span>
+            </span>
+            <button id="cfg-nano-banana" class="nb-setting-toggle${showNanoBanana ? ' is-on' : ''}" type="button" aria-pressed="${showNanoBanana}" title="${showNanoBanana ? 'Click to hide Nano Banana status' : 'Click to show Nano Banana status'}">${showNanoBanana ? 'Show' : 'Hide'}</button>
           </div>
         </section>
       `
@@ -650,13 +727,19 @@ function bindEvents() {
   });
 
   document.getElementById('pill-toggle-btn')?.addEventListener('click', () => {
+    clearPillHoverTimers();
+    state.pillCompact = false;
     state.expanded = true;
     render();
   });
 
   document.getElementById('collapse-btn')?.addEventListener('click', () => {
+    clearPillHoverTimers();
+    pillHovered = false;
+    state.pillCompact = false;
     state.expanded = false;
     render();
+    schedulePillCollapse();
   });
 
   document.getElementById('pill-window-btn')?.addEventListener('click', () => {
@@ -740,6 +823,10 @@ function bindEvents() {
     if (Number.isFinite(value)) {
       void saveConfigPatch({ fiveHourReservePct: value });
     }
+  });
+
+  document.getElementById('cfg-nano-banana')?.addEventListener('click', () => {
+    void saveConfigPatch({ showNanoBanana: !(state.payload?.config.showNanoBanana ?? true) });
   });
 
   document.querySelectorAll<HTMLDetailsElement>('.context-details').forEach((details) => {
@@ -863,8 +950,17 @@ async function pollContext() {
     if ('hostTheme' in fresh && applyHostTheme(fresh.hostTheme)) {
       state.payload = { ...state.payload, hostTheme: fresh.hostTheme ?? null };
     }
-    if (state.expanded && 'context' in fresh && fresh.context?.etag !== state.payload.context?.etag) {
-      state.payload = { ...state.payload, context: fresh.context ?? null };
+    const contextChanged = state.expanded && 'context' in fresh && fresh.context?.etag !== state.payload.context?.etag;
+    const nbChanged = 'nanoBanana' in fresh && fresh.nanoBanana?.etag !== state.payload.nanoBanana?.etag;
+    const nbVisChanged = fresh.config?.showNanoBanana !== undefined &&
+      fresh.config.showNanoBanana !== state.payload.config.showNanoBanana;
+    if (contextChanged || nbChanged || nbVisChanged) {
+      state.payload = {
+        ...state.payload,
+        ...(contextChanged ? { context: fresh.context ?? null } : {}),
+        ...(nbChanged ? { nanoBanana: fresh.nanoBanana ?? null } : {}),
+        ...(nbVisChanged ? { config: { ...state.payload.config, showNanoBanana: fresh.config.showNanoBanana } } : {}),
+      };
       render();
     }
   } catch {
@@ -874,7 +970,35 @@ async function pollContext() {
   }
 }
 
+function bindPillHoverListeners() {
+  const shell = document.getElementById('app');
+  if (shell) {
+    shell.addEventListener('mouseenter', () => {
+      pillHovered = true;
+      if (!state.expanded) schedulePillExpand();
+    });
+    shell.addEventListener('mouseleave', () => {
+      pillHovered = false;
+      if (!state.expanded) schedulePillCollapse();
+    });
+  }
+  document.addEventListener('mouseleave', () => {
+    if (pillHovered) {
+      pillHovered = false;
+      if (!state.expanded) schedulePillCollapse();
+    }
+  });
+  window.addEventListener('blur', () => {
+    if (pillHovered) {
+      pillHovered = false;
+      if (!state.expanded) schedulePillCollapse();
+    }
+  });
+}
+
+bindPillHoverListeners();
 render();
+if (!state.expanded) schedulePillCollapse();
 void loadCached().then(() => refresh(false));
 setInterval(tickFiveHourTimers, 1_000);
 setInterval(() => {

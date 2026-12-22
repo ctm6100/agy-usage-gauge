@@ -23,6 +23,8 @@ describe('sanitizeConfig', () => {
     assert.equal(cfg.fiveHourReservePct, 50);
     assert.deepEqual(cfg.holidays, ['2026-01-01', '2026-12-25']);
     assert.equal(sanitizeConfig({}).fiveHourReservePct, 0);
+    assert.equal(sanitizeConfig({}).showNanoBanana, true);
+    assert.equal(sanitizeConfig({ showNanoBanana: 'bad' as unknown as boolean }).showNanoBanana, true);
   });
 });
 
@@ -45,16 +47,19 @@ describe('UsageStore', () => {
     assert.equal(state.pools.claude.weeklyLeft, null);
     assert.deepEqual(state.config.workDays, [1, 2, 3, 4, 5]);
     assert.equal(state.config.fiveHourReservePct, 0);
+    assert.equal(state.config.showNanoBanana, true);
   });
 
   it('persists config updates and syncs state', () => {
-    const updated = store.saveConfig({ reservePct: 15, colorMode: 'used' });
+    const updated = store.saveConfig({ reservePct: 15, colorMode: 'used', showNanoBanana: false });
     assert.equal(updated.reservePct, 15);
     assert.equal(updated.colorMode, 'used');
+    assert.equal(updated.showNanoBanana, false);
 
     const reloaded = new UsageStore(tmpDir);
     assert.equal(reloaded.getConfig().reservePct, 15);
     assert.equal(reloaded.getState().config.colorMode, 'used');
+    assert.equal(reloaded.getConfig().showNanoBanana, false);
   });
 
   it('updates pools and appends history entries', () => {

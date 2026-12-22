@@ -4,10 +4,10 @@
 
 # Antigravity Usage Gauge (`agy-usage-gauge`)
 
-Track **Gemini** and **Claude & GPT** weekly quota pacing, live **5-hour reset countdowns**, and active model **Context (`CTX`)** usage in a terminal, inside Antigravity, or as an always-on-top floating widget. Quota bars track shared quota buckets, while the CTX card tracks the active conversation's live context window.
+Track **Gemini** and **Claude & GPT** weekly quota pacing, live **5-hour reset countdowns**, **Nano Banana** image status, and active model **Context (`CTX`)** usage in a terminal, inside Antigravity, or as an always-on-top floating widget. Quota bars track shared quota buckets, while the CTX card tracks the active conversation's live context window.
 
 ![Antigravity Plugin](https://img.shields.io/badge/Antigravity-Plugin-8b7cf6?style=flat-square)
-![Version](https://img.shields.io/badge/Version-0.3.0-a78bfa?style=flat-square)
+![Version](https://img.shields.io/badge/Version-0.4.0-a78bfa?style=flat-square)
 ![MCP App](https://img.shields.io/badge/MCP-App-60a5fa?style=flat-square)
 ![Tauri v2](https://img.shields.io/badge/Tauri-v2-f97316?style=flat-square&logo=tauri&logoColor=white)
 ![Node >= 22](https://img.shields.io/badge/Node-%3E%3D22-34d399?style=flat-square&logo=node.js&logoColor=white)
@@ -16,8 +16,11 @@ Track **Gemini** and **Claude & GPT** weekly quota pacing, live **5-hour reset c
 
 </div>
 
-## What's New in v0.3.0
+## What's New in v0.4.0
 
+- **Nano Banana Status Tracking (v0.4.0)**: Added a glowing **Nano Banana** status strip inside the **Gemini** card across the Usage Gauge panel, View Usage overlay, floating expanded card (single-row), and CLI summary—tracking live `Ready`, `Quota reached` (HTTP 429 countdown), `Server busy · 503`, `Error · 500/504`, and `Safety block` states from local transcripts, rolling 5-hour image call counts with a banana photo-frame micro-icon, an alert-only status dot on the collapsed floating pill (hidden when Ready), and a persisted **Nano Banana status** (`Show`/`Hide`) toggle in Settings.
+- **Floating Pill Auto-Collapse & Screen-Aware Expansion (v0.4.0)**: Smoothly tucks away the drag grip and close button after `0.75s` idle and expands them back on `0.3s` hover; expanding near the bottom of the screen detects the monitor work area and opens **upward** above the Dock while staying clamped horizontally.
+- **Context & 5h Timer Polish (v0.4.0)**: Added an **Other tools** aggregate row in the CTX card's **Details** section when tool token usage extends beyond the top 5 tools, and hid the `5h` countdown timer when a 5-hour pool is already at `100%`.
 - **Live Antigravity Theme & Accent Sync (v0.3.0)**: The floating widget now mirrors Antigravity's Appearance theme (Light/Dark, presets like Catppuccin, custom colors, and font) via `host-theme.json` with automatic `app_storage.json` fallback, and applies the host `--accent` color to active controls (**Work days**, **Remain / Used**, reserve sliders, active icon buttons, and **Agy** pin) in both the side panel and floating widget.
 - **Weekly & 5h Usage Reserve Bars (v0.3.0)**: Added visual hatched reserve overlays and ticks directly on both the **weekly** and **5-hour** bars, renamed the slider to **Weekly usage reserve**, and added a **5h usage reserve** slider (`0–50%`, default `0%`) in Settings (persisted across both MCP and CLI/floating paths).
 - **Pacing & Layout Polish (v0.3.0)**: Aligned workday pills Sunday-first (`S M T W T F S`) in both surfaces and anchored the `.pace-tick` divider at the end of today's segment (between **Mon** and **Tue** on Monday).
@@ -134,7 +137,7 @@ npm run build:floating
 - **Build**: `npm run build:floating` requires a Rust toolchain (`cargo`) and runs `build:server`, `build:floating:ui`, and `cargo build --release --manifest-path floating/src-tauri/Cargo.toml`.
 - **Terminal launch**: `./bin/usage-gauge-floating` forwards arguments such as `--data_dir=...` to the binary. Set `USAGE_GAUGE_FLOATING_BIN` to override binary discovery.
 - **Usage Gauge pane toggle**: Click the floating toggle button in the **Usage Gauge** pane to open or close the widget via the app-only MCP tool `toggle_floating_gauge`. The launcher tracks the running process in `<dataDir>/floating.pid`.
-- **Controls**: Defaults to the `7d` (weekly) limit in the pill (`7d` / `5h` toggle persisted in local storage), drag by the `⋮⋮` six-dot grip or header bar, click the pill to expand into the **CTX** + pacing cards (collapse via `^`), switch between **Remain** and **Used** (or click `% left` / `% used` on a card), open `⚙` for **Work days**, **Weekly usage reserve** (`0–50%`, default `0%`), and **5h usage reserve** (`0–50%`, default `0%`), toggle the pin button (`Agy` / `All`) for Antigravity-only (default) vs. all-apps always-on-top mode, and auto-refresh quotas every 60 seconds (plus 5s cached context and theme polling).
+- **Controls**: Defaults to the `7d` (weekly) limit in the pill (`7d` / `5h` toggle persisted in local storage), auto-collapses the `⋮⋮` drag grip and `×` close button after `0.75s` idle (expands back on `0.3s` hover), shows an alert-only **Nano Banana** status dot on Gemini's avatar (hidden when Ready), detects the screen work area to expand **upward** when placed near the bottom edge, click the pill to expand into the **CTX** + pacing cards + single-row **Nano Banana** footer (collapse via `^`), switch between **Remain** and **Used** (or click `% left` / `% used` on a card), open `⚙` for **Work days**, **Weekly usage reserve** (`0–50%`, default `0%`), **5h usage reserve** (`0–50%`, default `0%`), and **Nano Banana status** (`Show` / `Hide`), toggle the pin button (`Agy` / `All`) for Antigravity-only (default) vs. all-apps always-on-top mode, and auto-refresh quotas every 60 seconds (plus 5s cached context, Nano Banana, and theme polling).
 
 ## Experimental model menu overlay
 

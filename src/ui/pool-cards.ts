@@ -1,6 +1,7 @@
 import type { QuotaWindow } from '../core/quota-buckets.js';
 import type { ColorMode, DedicatedPoolSnapshot, PoolId, PoolSnapshot, PoolTimeline, StructuredGaugePayload } from '../core/types.js';
 import { CLAUDE_ICON, GEMINI_ICON } from './icons.js';
+import { renderNanoBananaFooter } from './nano-banana-row.js';
 
 const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const CLOCK_SVG = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.4"/></svg>`;
@@ -25,8 +26,8 @@ function renderFiveHourTimer(resetAt: string | undefined): string {
   }
   return `<span class="five-hour-timer" data-five-hour-reset="${resetAt}" title="5h limit resets in ${countdown}">${CLOCK_SVG}<span class="five-hour-timer-text">${countdown}</span></span>`;
 }
-type QuotaStatus = Pick<StructuredGaugePayload, 'now' | 'source' | 'poolSources' | 'freshBuckets'> & {
-  config?: Partial<Pick<StructuredGaugePayload['config'], 'reservePct' | 'fiveHourReservePct'>>;
+type QuotaStatus = Pick<StructuredGaugePayload, 'now' | 'source' | 'poolSources' | 'freshBuckets' | 'nanoBanana'> & {
+  config?: Partial<Pick<StructuredGaugePayload['config'], 'reservePct' | 'fiveHourReservePct' | 'showNanoBanana'>>;
 };
 
 function bucketStatus(pool: PoolSnapshot | DedicatedPoolSnapshot, window: QuotaWindow, payload: QuotaStatus) {
@@ -246,7 +247,7 @@ export function renderPoolCard(id: PoolId, pool: PoolSnapshot, timeline: PoolTim
                      <span class="five-hour-timer is-empty">${CLOCK_SVG}<span>—</span></span>`
                   : `<div class="five-hour-track">${fiveHourBarsHtml}</div>
                      <span class="five-hour-pct${fiveHourCritical ? ' is-critical' : ''}" title="${fiveHour.label}${fiveHour.time}">${fiveHourPct}%${fiveHour.label === 'Cached' ? ' · Cached' : ''}</span>
-                     ${renderFiveHourTimer(pool.fiveHourResetAt)}`}
+                     ${renderFiveHourTimer(fiveHourLeft >= 100 ? undefined : pool.fiveHourResetAt)}`}
             </div>
           </div>
         </div>
@@ -257,6 +258,7 @@ export function renderPoolCard(id: PoolId, pool: PoolSnapshot, timeline: PoolTim
       </div>
 
       ${weeklyInnerHtml}
+      ${id === 'gemini' && payload.config?.showNanoBanana !== false ? renderNanoBananaFooter(payload.nanoBanana, Date.parse(payload.now) || Date.now()) : ''}
     </article>
   `;
 }

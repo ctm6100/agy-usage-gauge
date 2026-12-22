@@ -292,6 +292,17 @@ test('renderContextCard renders critical state, 4 segments, cache hit, free toke
 
   const openHtml = renderContextCard(sample, { detailsOpen: true });
   assert.match(openHtml, /<details class="context-details" open>/);
+  assert.doesNotMatch(openHtml, /Other tools/);
+
+  const withOtherTools: ContextSummary = {
+    ...sample,
+    buckets: {
+      ...sample.buckets,
+      tools: { tokens: 190_900, pct: 39.8 },
+    },
+  };
+  const otherHtml = renderContextCard(withOtherTools, { detailsOpen: true });
+  assert.match(otherHtml, /<li class="context-tools-other">[\s\S]*Other tools[\s\S]*16\.9k/);
 });
 
 test('getContextModelVisual maps all 10 model families to dedicated icons and rings', () => {

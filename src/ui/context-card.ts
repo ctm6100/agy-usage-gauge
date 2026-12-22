@@ -187,17 +187,28 @@ export function renderContextCard(
     metaParts.push(`${contextTokenCount(context.freeTokens, 0)} free`);
   }
 
-  const toolsHtml = (context.topTools ?? [])
-    .slice(0, 5)
-    .map(
+  const topTools = (context.topTools ?? []).slice(0, 5);
+  const topToolsSum = topTools.reduce((sum, tool) => sum + tool.tokens, 0);
+  const otherToolsTokens = Math.max(0, (context.buckets?.tools?.tokens ?? 0) - topToolsSum);
+
+  const toolsHtml = [
+    ...topTools.map(
       (tool) => `
         <li>
           <span title="${escapeHtml(tool.name)}">${escapeHtml(tool.name)}</span>
           <strong title="${tool.tokens.toLocaleString()} tokens">${contextTokenCount(tool.tokens, 1)}</strong>
         </li>
       `,
-    )
-    .join('');
+    ),
+    ...(otherToolsTokens > 0
+      ? [
+          `<li class="context-tools-other">
+          <span>Other tools</span>
+          <strong title="${otherToolsTokens.toLocaleString()} tokens">${contextTokenCount(otherToolsTokens, 1)}</strong>
+        </li>`,
+        ]
+      : []),
+  ].join('');
 
   return `
     <article class="context-card" aria-label="Active model context usage" style="--model-ring: ${visual.ring}; --model-glow: ${visual.glow}; --model-accent: ${visual.accent};">

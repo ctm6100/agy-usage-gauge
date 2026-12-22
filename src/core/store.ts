@@ -16,6 +16,7 @@ export const DEFAULT_CONFIG: UsageConfig = {
   colorMode: 'remaining',
   reservePct: 0,
   fiveHourReservePct: 0,
+  showNanoBanana: true,
   holidays: [],
 };
 
@@ -128,6 +129,9 @@ export function sanitizeConfig(
       : base.fiveHourReservePct;
   const fiveHourReservePct = Math.max(0, Math.min(50, rawFiveHourReserve));
 
+  const showNanoBanana =
+    typeof patch.showNanoBanana === 'boolean' ? patch.showNanoBanana : base.showNanoBanana;
+
   const rawHolidays = Array.isArray(patch.holidays) ? patch.holidays : base.holidays;
   const holidays = Array.from(
     new Set(rawHolidays.filter((h) => typeof h === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(h))),
@@ -141,6 +145,7 @@ export function sanitizeConfig(
     colorMode,
     reservePct,
     fiveHourReservePct,
+    showNanoBanana,
     holidays,
   };
 }

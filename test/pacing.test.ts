@@ -334,4 +334,30 @@ describe('computePoolTimeline', () => {
     });
     assert.ok(html.includes('class="pace-tick" style="left: 20%;"'));
   });
+
+  it('hides the 5h countdown timer when 5h quota is 100% full', () => {
+    const now = new Date(2026, 11, 22, 11, 14);
+    const futureReset = new Date(now.getTime() + 4 * 3_600_000 + 59 * 60_000 + 54_000).toISOString();
+    const fullPool = {
+      id: 'gemini' as const,
+      name: 'Gemini',
+      weeklyLeft: 80,
+      resetAt: new Date(now.getTime() + 5 * 86_400_000).toISOString(),
+      fiveHourLeft: 100,
+      fiveHourResetAt: futureReset,
+      capturedAt: now.toISOString(),
+    };
+    const status = {
+      now: now.toISOString(),
+      source: 'live' as const,
+      poolSources: { gemini: 'live' as const, claude: 'live' as const },
+    };
+
+    const fullHtml = renderPoolCard('gemini', fullPool, null, 'remaining', status);
+    assert.ok(fullHtml.includes('five-hour-timer is-empty'));
+    assert.ok(!fullHtml.includes('data-five-hour-reset='));
+
+    const usedHtml = renderPoolCard('gemini', { ...fullPool, fiveHourLeft: 95 }, null, 'remaining', status);
+    assert.ok(usedHtml.includes(`data-five-hour-reset="${futureReset}"`));
+  });
 });

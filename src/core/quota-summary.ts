@@ -33,7 +33,23 @@ export function formatQuotaSummary(payload: StructuredGaugePayload): {
       return `  ${label}: ${pool[remaining]}% left (${status}); ${resetText}${pacing}`;
     });
     const name = { gemini: 'Gemini', claude: 'Claude & GPT', argon: 'Gemini Argon', carbon: 'Gemini Carbon' }[id];
-    return [name, ...rows].join('\n');
+    const lines = [name, ...rows];
+    if (id === 'gemini' && payload.config?.showNanoBanana !== false && payload.nanoBanana && (payload.nanoBanana.state !== 'ready' || payload.nanoBanana.recentCalls5h > 0)) {
+      const nb = payload.nanoBanana;
+      if (nb.state === 'quota_reached') {
+        const resetPart = nb.resetAt ? `; resets ${nb.resetAt}` : '';
+        lines.push(`  Nano Banana: quota reached (HTTP ${nb.httpStatus ?? 429})${resetPart}`);
+      } else if (nb.state === 'server_busy') {
+        lines.push(`  Nano Banana: server busy (HTTP ${nb.httpStatus ?? 503}${nb.model ? `, ${nb.model}` : ''})`);
+      } else if (nb.state === 'error') {
+        lines.push(`  Nano Banana: error (HTTP ${nb.httpStatus ?? 500}${nb.errorCode ? ` ${nb.errorCode}` : ''})`);
+      } else if (nb.state === 'blocked') {
+        lines.push(`  Nano Banana: safety block${nb.errorCode ? ` (${nb.errorCode})` : ''}`);
+      } else {
+        lines.push(`  Nano Banana: ready (${nb.recentCalls5h} ${nb.recentCalls5h === 1 ? 'call' : 'calls'} in 5h)`);
+      }
+    }
+    return lines.join('\n');
   }).join('\n');
   return { text, hasMeasurements };
 }

@@ -24,6 +24,7 @@ async function main(): Promise<void> {
     if (typeof parsed.fiveHourReservePct === 'number' && Number.isFinite(parsed.fiveHourReservePct)) {
       patch.fiveHourReservePct = parsed.fiveHourReservePct;
     }
+    if (typeof parsed.showNanoBanana === 'boolean') patch.showNanoBanana = parsed.showNanoBanana;
     if (typeof parsed.prorateToday === 'boolean') patch.prorateToday = parsed.prorateToday;
     provider.saveConfig(patch);
     process.stdout.write(`${JSON.stringify(provider.getCachedPayload())}\n`);

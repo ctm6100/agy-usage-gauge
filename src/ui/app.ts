@@ -7,6 +7,7 @@ import type {
   UsageConfig,
 } from '../core/types';
 import { renderContextCard } from './context-card';
+import { NEON_BANANA_ICON } from './icons';
 import { formatFiveHourCountdown, renderDedicatedPool, renderPoolCard } from './pool-cards';
 
 const DAY_PILLS = [
@@ -84,7 +85,7 @@ function syncHostTheme(ctx: ReturnType<App['getHostContext']>) {
 }
 
 const root = document.getElementById('app') as HTMLElement;
-const app = new App({ name: 'agy-usage-gauge', version: '0.3.0' });
+const app = new App({ name: 'agy-usage-gauge', version: '0.4.0' });
 
 function applyHostContext(ctx: ReturnType<App['getHostContext']>) {
   if (!ctx) return;
@@ -120,15 +121,21 @@ app.onhostcontextchanged = (ctx) => {
 
 function tickFiveHourTimers() {
   const nowMs = Date.now();
+  let nbExpired = false;
   root.querySelectorAll<HTMLElement>('[data-five-hour-reset]').forEach((el) => {
     const text = formatFiveHourCountdown(el.dataset.fiveHourReset, nowMs);
     const label = el.querySelector('.five-hour-timer-text');
     if (text === null) {
       el.style.display = 'none';
+      if (el.dataset.nbReset === '1') nbExpired = true;
     } else if (label) {
       label.textContent = text;
     }
   });
+  if (nbExpired && payload) {
+    payload = { ...payload, now: new Date(nowMs).toISOString() };
+    render();
+  }
 }
 
 async function init() {
@@ -187,8 +194,18 @@ async function pollContextState() {
   try {
     const res = await app.callServerTool({ name: 'get_usage_state', arguments: { refresh: false } });
     const sc = res?.structuredContent as StructuredGaugePayload | undefined;
-    if (sc && 'context' in sc && sc.context?.etag !== payload.context?.etag) {
-      payload = { ...payload, context: sc.context ?? null };
+    if (!sc) return;
+    const contextChanged = 'context' in sc && sc.context?.etag !== payload.context?.etag;
+    const nbChanged = 'nanoBanana' in sc && sc.nanoBanana?.etag !== payload.nanoBanana?.etag;
+    const nbVisChanged = sc.config?.showNanoBanana !== undefined &&
+      sc.config.showNanoBanana !== payload.config.showNanoBanana;
+    if (contextChanged || nbChanged || nbVisChanged) {
+      payload = {
+        ...payload,
+        ...(contextChanged ? { context: sc.context ?? null } : {}),
+        ...(nbChanged ? { nanoBanana: sc.nanoBanana ?? null } : {}),
+        ...(nbVisChanged ? { config: { ...payload.config, showNanoBanana: sc.config.showNanoBanana } } : {}),
+      };
       render();
     }
   } catch {
@@ -242,6 +259,7 @@ function renderDrawer(p: StructuredGaugePayload): string {
   const weeklyPct = (weeklyReserve / 50) * 100;
   const fiveHourReserve = cfg.fiveHourReservePct ?? 0;
   const fiveHourPct = (fiveHourReserve / 50) * 100;
+  const showNanoBanana = cfg.showNanoBanana ?? true;
   return `
     <section class="drawer reserve-drawer${drawerOpen ? ' open' : ''}" id="settings-drawer">
       <div class="reserve-row">
@@ -257,6 +275,13 @@ function renderDrawer(p: StructuredGaugePayload): string {
           <input id="cfg-five-hour-reserve" class="reserve-slider" type="range" min="0" max="50" step="1" value="${fiveHourReserve}" style="--pct: ${fiveHourPct}%;" aria-label="5h usage reserve percentage" />
           <span class="reserve-value" id="cfg-five-hour-reserve-val">${fiveHourReserve}%</span>
         </div>
+      </div>
+      <div class="reserve-row nb-setting-row${showNanoBanana ? ' is-active' : ''}">
+        <span class="reserve-label nb-setting-label">
+          <span class="nb-setting-icon"><img src="${NEON_BANANA_ICON}" alt="" /></span>
+          <span>Nano Banana status</span>
+        </span>
+        <button id="cfg-nano-banana" class="nb-setting-toggle${showNanoBanana ? ' is-on' : ''}" type="button" aria-pressed="${showNanoBanana}" title="${showNanoBanana ? 'Click to hide Nano Banana status' : 'Click to show Nano Banana status'}">${showNanoBanana ? 'Show' : 'Hide'}</button>
       </div>
     </section>
   `;
@@ -405,6 +430,11 @@ function bindEvents() {
     if (Number.isFinite(value)) {
       void saveConfigPatch({ fiveHourReservePct: value });
     }
+  });
+
+  root.querySelector<HTMLButtonElement>('#cfg-nano-banana')?.addEventListener('click', () => {
+    if (!payload) return;
+    void saveConfigPatch({ showNanoBanana: !(payload.config.showNanoBanana ?? true) });
   });
 
   root.querySelectorAll<HTMLDetailsElement>('.context-details').forEach((details) => {

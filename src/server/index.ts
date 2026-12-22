@@ -127,6 +127,7 @@ async function main(): Promise<void> {
         colorMode: z.enum(['remaining', 'used']).optional(),
         reservePct: z.number().min(0).max(50).optional(),
         fiveHourReservePct: z.number().min(0).max(50).optional(),
+        showNanoBanana: z.boolean().optional(),
         holidays: z.array(z.string()).optional(),
         hostTheme: z
           .object({

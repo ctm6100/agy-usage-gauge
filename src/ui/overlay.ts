@@ -163,12 +163,19 @@ if (!window.__agyUsageGaugeOverlay) {
   const countdownTimer = window.setInterval(() => {
     if (!content) return;
     const nowMs = Date.now();
+    let nbExpired = false;
     content.querySelectorAll<HTMLElement>('[data-five-hour-reset]').forEach((el) => {
       const text = formatFiveHourCountdown(el.dataset.fiveHourReset, nowMs);
       const label = el.querySelector('.five-hour-timer-text');
-      if (text === null) el.style.display = 'none';
-      else if (label) label.textContent = text;
+      if (text === null) {
+        el.style.display = 'none';
+        if (el.dataset.nbReset === '1') nbExpired = true;
+      } else if (label) label.textContent = text;
     });
+    if (nbExpired && visiblePayload) {
+      visiblePayload = { ...visiblePayload, now: new Date(nowMs).toISOString() };
+      render(visiblePayload);
+    }
   }, 1_000);
 
   const timer = window.setInterval(() => {
