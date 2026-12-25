@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { findAppDataDirs, parseSteps, transcriptFiles, type TranscriptStep } from './context-engine.js';
+import { findAppDataDirs, mergeSteps, parseSteps, transcriptFiles, type TranscriptStep } from './context-engine.js';
 import type { NanoBananaState, NanoBananaStatus } from './types.js';
 
 const FIVE_HOURS_MS = 5 * 3_600_000;
@@ -16,7 +16,7 @@ const IMAGE_QUOTA_429_RE =
   /image generation quota exceeded[\s\S]*?(?:ResourceExhausted,\s*HTTP\s*429|RESOURCE_EXHAUSTED\s*\(code\s*429\))[\s\S]*?reset(?:s)?\s+(?:after|in)\s+((?:\d+h)?(?:\d+m)?(?:\d+s)?)/i;
 
 const BASELINE_QUOTA_429_RE =
-  /^\[Message\]\s+timestamp=([0-9T:+\-.Z]+)\s+sender=system\b[^\n]*\bcontent=The subagent [^\n]*\(image-generator\)[^\n]*encountered an error[^\n]*RESOURCE_EXHAUSTED\s*\(code\s*429\):[^\n]*Resets?\s+in\s+((?:\d+h)?(?:\d+m)?(?:\d+s)?)/im;
+  /^(?:\s*The following is a <SYSTEM_MESSAGE> not actually sent by the user\.[^\n]*\s*)?(?:<SYSTEM_MESSAGE>\s*)?\[Message\]\s+timestamp=([0-9T:+\-.Z]+)\s+sender=system\b[^\n]*\bcontent=The subagent [^\n]*\(image-generator\)[^\n]*encountered an error[^\n]*RESOURCE_EXHAUSTED\s*\(code\s*429\):[^\n]*Resets?\s+in\s+((?:\d+h)?(?:\d+m)?(?:\d+s)?)/i;
 
 const SERVER_BUSY_503_RE =
   /image failed to generate:[\s\S]*?(?:Unavailable,\s*HTTP\s*503|UNAVAILABLE\s*\(code\s*503\))[\s\S]*?(?:No capacity available for model\s+([\w.-]+))?/i;
@@ -27,10 +27,14 @@ const SERVER_ERROR_5XX_RE =
 const IMAGE_BLOCK_RE =
   /\b(IMAGE_SAFETY|IMAGE_PROHIBITED_CONTENT|IMAGE_RECITATION|IMAGE_OTHER|NO_IMAGE)\b/i;
 
+const IMAGE_STEP_ERROR_PREFIX_RE =
+  /^(?:Created At:[^\n]*\r?\n)?(?:Completed At:[^\n]*\r?\n)?(?:Encountered error in (?:step|tool) execution:\s*)?image (?:generation quota exceeded|failed to generate)/i;
+const SHELL_OUTPUT_PREFIX_RE =
+  /^(?:Created At:[^\n]*\r?\n)?(?:Completed At:[^\n]*\r?\n)?Command exited with code\b/i;
 const STEP_ERROR_MARKER_RE = /Encountered error in step execution:|image failed to generate:|image generation quota exceeded/i;
 const IMAGE_CONTEXT_RE = /image failed to generate:|generate_image/i;
-const COMPLETED_AT_RE = /Completed At:\s*([0-9T:+\-.Z]+)/i;
-const CREATED_AT_RE = /Created At:\s*([0-9T:+\-.Z]+)/i;
+const HEADER_COMPLETED_AT_RE = /^(?:Created At:\s*[0-9T:+\-.Z]+\r?\n)?Completed At:\s*([0-9T:+\-.Z]+)/i;
+const HEADER_CREATED_AT_RE = /^Created At:\s*([0-9T:+\-.Z]+)/i;
 
 const isValidId = (id: string): boolean =>
   id.length > 0 && id.length <= 128 && !/[^\w-]/.test(id);
@@ -60,6 +64,7 @@ type EventKind = 'quota_reached' | 'server_busy' | 'error' | 'blocked' | 'succes
 interface ParsedEvent {
   kind: EventKind;
   at: number;
+  seq: number;
   model?: string;
   resetAt?: string;
   quotaScope?: 'image_bucket' | 'baseline';
@@ -70,7 +75,7 @@ interface ParsedEvent {
 
 interface FileSummary {
   key: string;
-  events: ParsedEvent[];
+  events: Omit<ParsedEvent, 'seq'>[];
   callTimestamps: number[];
 }
 
@@ -82,19 +87,28 @@ function stepText(step: TranscriptStep): string {
   return parts.join('\n');
 }
 
+function isToolResultStep(step: TranscriptStep): boolean {
+  const type = typeof step.type === 'string' ? step.type.toUpperCase() : '';
+  return type === 'GENERIC' || type === 'TOOL_RESULT' || type === 'FUNCTION_RESPONSE';
+}
+
 function parseStepTimestamp(step: TranscriptStep, text: string, fallbackMs: number): number {
+  const completedHeader = HEADER_COMPLETED_AT_RE.exec(text)?.[1];
+  if (isToolResultStep(step) && completedHeader) {
+    const ms = Date.parse(completedHeader);
+    if (Number.isFinite(ms)) return ms;
+  }
   if (typeof step.created_at === 'string') {
     const ms = Date.parse(step.created_at);
     if (Number.isFinite(ms)) return ms;
   }
-  const completed = COMPLETED_AT_RE.exec(text)?.[1];
-  if (completed) {
-    const ms = Date.parse(completed);
+  if (completedHeader) {
+    const ms = Date.parse(completedHeader);
     if (Number.isFinite(ms)) return ms;
   }
-  const created = CREATED_AT_RE.exec(text)?.[1];
-  if (created) {
-    const ms = Date.parse(created);
+  const createdHeader = HEADER_CREATED_AT_RE.exec(text)?.[1];
+  if (createdHeader) {
+    const ms = Date.parse(createdHeader);
     if (Number.isFinite(ms)) return ms;
   }
   return fallbackMs;
@@ -113,40 +127,42 @@ function isSystemMessage(step: TranscriptStep): boolean {
   return source === 'SYSTEM' || type === 'SYSTEM_MESSAGE';
 }
 
-function hasGenerateImageCall(step: TranscriptStep): boolean {
-  if (step.tool_name === 'generate_image') return true;
-  if (Array.isArray(step.tool_calls)) {
-    return step.tool_calls.some((tc) => tc && tc.name === 'generate_image');
-  }
-  return false;
+function classifySystemStep(step: TranscriptStep, text: string, at: number): Omit<ParsedEvent, 'seq'> | null {
+  if (!isSystemMessage(step)) return null;
+  const baseMatch = BASELINE_QUOTA_429_RE.exec(text);
+  if (!baseMatch) return null;
+  const msgMs = Date.parse(baseMatch[1]);
+  const eventAt = Number.isFinite(msgMs) ? msgMs : at;
+  const durMs = parseDurationMs(baseMatch[2]);
+  if (durMs === null) return null;
+  return {
+    kind: 'quota_reached',
+    at: eventAt,
+    quotaScope: 'baseline',
+    httpStatus: 429,
+    errorCode: 'RESOURCE_EXHAUSTED',
+    resetAt: new Date(eventAt + durMs).toISOString(),
+    detail: 'Baseline quota reached (HTTP 429 RESOURCE_EXHAUSTED)',
+  };
 }
 
-function classifyErrorStep(step: TranscriptStep, text: string, at: number): ParsedEvent | null {
-  if (isSystemMessage(step)) {
-    const baseMatch = BASELINE_QUOTA_429_RE.exec(text);
-    if (baseMatch) {
-      const msgMs = Date.parse(baseMatch[1]);
-      const eventAt = Number.isFinite(msgMs) ? msgMs : at;
-      const durMs = parseDurationMs(baseMatch[2]);
-      if (durMs !== null) {
-        return {
-          kind: 'quota_reached',
-          at: eventAt,
-          quotaScope: 'baseline',
-          httpStatus: 429,
-          errorCode: 'RESOURCE_EXHAUSTED',
-          resetAt: new Date(eventAt + durMs).toISOString(),
-          detail: 'Baseline quota reached (HTTP 429 RESOURCE_EXHAUSTED)',
-        };
-      }
-    }
-  }
-
+function classifyToolErrorStep(
+  step: TranscriptStep,
+  text: string,
+  at: number,
+  isKnownImageTool: boolean,
+): Omit<ParsedEvent, 'seq'> | null {
   if (!isErrorStep(step)) return null;
+  if (typeof step.exit_code === 'number' || SHELL_OUTPUT_PREFIX_RE.test(text)) return null;
+  if (typeof step.tool_name === 'string' && step.tool_name !== 'generate_image') return null;
 
   const errorText = typeof step.error === 'string' && step.error.trim().length > 0
     ? step.error
     : text;
+
+  if (!isKnownImageTool && !IMAGE_STEP_ERROR_PREFIX_RE.test(errorText)) {
+    return null;
+  }
 
   const imgQuotaMatch = IMAGE_QUOTA_429_RE.exec(errorText);
   if (imgQuotaMatch) {
@@ -192,7 +208,7 @@ function classifyErrorStep(step: TranscriptStep, text: string, at: number): Pars
     };
   }
 
-  if (IMAGE_CONTEXT_RE.test(errorText) || step.tool_name === 'generate_image') {
+  if (isKnownImageTool || IMAGE_CONTEXT_RE.test(errorText)) {
     const blockMatch = IMAGE_BLOCK_RE.exec(errorText);
     if (blockMatch) {
       const errorCode = blockMatch[1].toUpperCase();
@@ -208,65 +224,75 @@ function classifyErrorStep(step: TranscriptStep, text: string, at: number): Pars
   return null;
 }
 
-function extractFileEvents(steps: TranscriptStep[], fallbackMs: number): { events: ParsedEvent[]; callTimestamps: number[] } {
-  const events: ParsedEvent[] = [];
+function extractFileEvents(steps: TranscriptStep[], fallbackMs: number): { events: Omit<ParsedEvent, 'seq'>[]; callTimestamps: number[] } {
+  const events: Omit<ParsedEvent, 'seq'>[] = [];
   const callTimestamps: number[] = [];
+  const mappedTools = new Map<number, string>();
+  const countedResultSteps = new Set<number>();
 
+  // First pass: positionally map PLANNER_RESPONSE tool_calls to consecutive tool result steps
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i];
+    if (!Array.isArray(step.tool_calls) || step.tool_calls.length === 0) continue;
+    const text = stepText(step);
+    const callAt = parseStepTimestamp(step, text, fallbackMs);
+
+    for (let k = 0; k < step.tool_calls.length; k += 1) {
+      const resultIdx = i + 1 + k;
+      if (resultIdx >= steps.length) break;
+      const next = steps[resultIdx];
+      if (!isToolResultStep(next) || Array.isArray(next.tool_calls) || isSystemMessage(next)) break;
+      const tc = step.tool_calls[k];
+      if (tc && typeof tc.name === 'string') {
+        mappedTools.set(resultIdx, tc.name);
+      }
+    }
+
+    for (let k = 0; k < step.tool_calls.length; k += 1) {
+      const tc = step.tool_calls[k];
+      if (tc && tc.name === 'generate_image') {
+        callTimestamps.push(callAt);
+        const resultIdx = i + 1 + k;
+        if (mappedTools.get(resultIdx) === 'generate_image') {
+          countedResultSteps.add(resultIdx);
+        }
+      }
+    }
+  }
+
+  // Second pass: classify system messages and image-tool results
   for (let i = 0; i < steps.length; i += 1) {
     const step = steps[i];
     const text = stepText(step);
     const at = parseStepTimestamp(step, text, fallbackMs);
 
-    const errEvent = classifyErrorStep(step, text, at);
+    const sysEvent = classifySystemStep(step, text, at);
+    if (sysEvent) {
+      events.push(sysEvent);
+      continue;
+    }
+
+    const mappedTool = mappedTools.get(i) ?? (typeof step.tool_name === 'string' ? step.tool_name : undefined);
+    if (mappedTool && mappedTool !== 'generate_image') continue;
+
+    const errEvent = classifyToolErrorStep(step, text, at, mappedTool === 'generate_image');
     if (errEvent) {
       events.push(errEvent);
-      if (errEvent.quotaScope !== 'baseline') {
-        // Count the failed image attempt if it wasn't already recorded by its preceding tool_calls step
-        const prev = callTimestamps.at(-1);
-        if (prev === undefined || Math.abs(at - prev) > 60_000) {
-          callTimestamps.push(at);
-        }
-      }
-      continue;
-    }
-
-    if (step.tool_name === 'generate_image' && !isErrorStep(step) && !STEP_ERROR_MARKER_RE.test(text)) {
-      const prev = callTimestamps.at(-1);
-      if (prev === undefined || Math.abs(at - prev) > 60_000) {
+      if (!countedResultSteps.has(i)) {
         callTimestamps.push(at);
       }
-      events.push({ kind: 'success', at, detail: 'Image generated successfully' });
       continue;
     }
 
-    if (Array.isArray(step.tool_calls) && step.tool_calls.some((tc) => tc && tc.name === 'generate_image')) {
-      callTimestamps.push(at);
-      // Pair this call with its immediately following result/error steps (within 3 steps)
-      let foundError = false;
-      let resultAt: number | null = null;
-      const limit = Math.min(steps.length, i + 4);
-      for (let j = i + 1; j < limit; j += 1) {
-        const next = steps[j];
-        const nextText = stepText(next);
-        const nextAt = parseStepTimestamp(next, nextText, at);
-        if (hasGenerateImageCall(next)) break;
-        const nextErr = classifyErrorStep(next, nextText, nextAt);
-        if (nextErr) {
-          foundError = true;
-          break;
-        }
-        if (isErrorStep(next)) {
-          foundError = true;
-          break;
-        }
-        const nextType = typeof next.type === 'string' ? next.type.toUpperCase() : '';
-        if (nextType === 'GENERIC' || nextType === 'TOOL_RESULT' || nextType === 'FUNCTION_RESPONSE') {
-          resultAt = nextAt;
-          break;
-        }
-      }
-      if (!foundError && resultAt !== null) {
-        events.push({ kind: 'success', at: resultAt, detail: 'Image generated successfully' });
+    if (
+      mappedTool === 'generate_image' &&
+      isToolResultStep(step) &&
+      !isErrorStep(step) &&
+      !STEP_ERROR_MARKER_RE.test(text)
+    ) {
+      events.push({ kind: 'success', at, detail: 'Image generated successfully' });
+      if (!countedResultSteps.has(i)) {
+        callTimestamps.push(at);
       }
     }
   }
@@ -286,7 +312,7 @@ function buildStatus(
 
   let latest: ParsedEvent | undefined;
   for (const ev of events) {
-    if (!latest || ev.at > latest.at) {
+    if (!latest || ev.at > latest.at || (ev.at === latest.at && ev.seq >= latest.seq)) {
       latest = ev;
     }
   }
@@ -409,29 +435,54 @@ export function createNanoBananaTracker(options: NanoBananaTrackerOptions = {}) 
     const cutoff = now - lookbackMs;
     const events: ParsedEvent[] = [];
     const callTimestamps: number[] = [];
+    const candidates: Array<{
+      full: ReturnType<typeof transcriptFiles>[0];
+      compact: ReturnType<typeof transcriptFiles>[1];
+      latestMtimeMs: number;
+    }> = [];
 
     for (const brainDir of resolveBrains()) {
       for (const entry of safeReaddir(brainDir)) {
         if (!entry.isDirectory() || !isValidId(entry.name)) continue;
         const [full, compact] = transcriptFiles(brainDir, entry.name);
-        const chosen = full ?? compact;
-        if (!chosen) continue;
-        if (chosen.info.mtimeMs < cutoff) continue;
-
-        const key = `${chosen.info.mtimeMs}:${chosen.info.size}`;
-        let cached = fileCache.get(chosen.path);
-        if (cached?.key !== key) {
-          try {
-            const steps = parseSteps(fs.readFileSync(chosen.path, 'utf8'));
-            const extracted = extractFileEvents(steps, chosen.info.mtimeMs);
-            cached = rememberFile(chosen.path, { key, ...extracted });
-          } catch {
-            continue;
-          }
-        }
-        events.push(...cached.events);
-        callTimestamps.push(...cached.callTimestamps);
+        if (!full && !compact) continue;
+        const latestMtimeMs = Math.max(full?.info.mtimeMs ?? 0, compact?.info.mtimeMs ?? 0);
+        if (latestMtimeMs < cutoff) continue;
+        candidates.push({ full, compact, latestMtimeMs });
       }
+    }
+
+    candidates.sort((a, b) => a.latestMtimeMs - b.latestMtimeMs);
+
+    let seq = 0;
+    for (const { full, compact, latestMtimeMs } of candidates) {
+      const shouldMerge = Boolean(full && compact && compact.info.mtimeMs > full.info.mtimeMs);
+      const cacheId = shouldMerge ? `${full!.path}+compact` : (full ?? compact)!.path;
+      const key = shouldMerge
+        ? `${full!.info.mtimeMs}:${full!.info.size}|${compact!.info.mtimeMs}:${compact!.info.size}`
+        : `${(full ?? compact)!.info.mtimeMs}:${(full ?? compact)!.info.size}`;
+
+      let cached = fileCache.get(cacheId);
+      if (cached?.key !== key) {
+        try {
+          const steps = shouldMerge
+            ? mergeSteps(
+                parseSteps(fs.readFileSync(full!.path, 'utf8')),
+                parseSteps(fs.readFileSync(compact!.path, 'utf8')),
+                false,
+              )
+            : parseSteps(fs.readFileSync((full ?? compact)!.path, 'utf8'));
+          const extracted = extractFileEvents(steps, latestMtimeMs);
+          cached = rememberFile(cacheId, { key, ...extracted });
+        } catch {
+          continue;
+        }
+      }
+      for (const ev of cached.events) {
+        events.push({ ...ev, seq });
+        seq += 1;
+      }
+      callTimestamps.push(...cached.callTimestamps);
     }
 
     lastScan = { at: now, events, callTimestamps };

@@ -7,7 +7,7 @@
 Track **Gemini** and **Claude & GPT** weekly quota pacing, live **5-hour reset countdowns**, **Nano Banana** image status, and active model **Context (`CTX`)** usage in a terminal, inside Antigravity, or as an always-on-top floating widget. Quota bars track shared quota buckets, while the CTX card tracks the active conversation's live context window.
 
 ![Antigravity Plugin](https://img.shields.io/badge/Antigravity-Plugin-8b7cf6?style=flat-square)
-![Version](https://img.shields.io/badge/Version-0.4.1-a78bfa?style=flat-square)
+![Version](https://img.shields.io/badge/Version-0.4.2-a78bfa?style=flat-square)
 ![MCP App](https://img.shields.io/badge/MCP-App-60a5fa?style=flat-square)
 ![Tauri v2](https://img.shields.io/badge/Tauri-v2-f97316?style=flat-square&logo=tauri&logoColor=white)
 ![Node >= 22](https://img.shields.io/badge/Node-%3E%3D22-34d399?style=flat-square&logo=node.js&logoColor=white)
@@ -16,8 +16,9 @@ Track **Gemini** and **Claude & GPT** weekly quota pacing, live **5-hour reset c
 
 </div>
 
-## What's New in v0.4.1
+## What's New in v0.4.2
 
+- **Nano Banana Tracker Hardening & Live Client Expiry (v0.4.2)**: Anchored `BASELINE_QUOTA_429_RE` to the outer `<SYSTEM_MESSAGE>` envelope (no `/m` multiline matching in task/subagent/plan/report outputs), rejected failed non-image tools, added positional `tool_calls` pairing and chronological tie-breaking so parallel calls never mask `429`/`503` errors or double-count `>60s` runs, merged newer `transcript.jsonl` tail steps when `transcript_full.jsonl` lags behind, preferred header `Completed At:` timestamps on tool results, and added client-side `15m`/`10m` TTL expiry + 1-second relative-age ticking across the side panel, overlay, and floating widget.
 - **Nano Banana False-Positive Fix (v0.4.1)**: Restricted `isSystemMessage()` in `nano-banana.ts` to structured step metadata (`source === 'SYSTEM' || type === 'SYSTEM_MESSAGE'`), anchored `BASELINE_QUOTA_429_RE` to line-start `[Message] timestamp=... sender=system`, and anchored `lastEventAt` / `resetAt` to the message's actual `timestamp=` so `read_file` outputs containing test fixtures no longer trigger false HTTP 429 quota alerts.
 - **Nano Banana Status Tracking (v0.4.0)**: Added a glowing **Nano Banana** status strip inside the **Gemini** card across the Usage Gauge panel, View Usage overlay, floating expanded card (single-row), and CLI summary—tracking live `Ready`, `Quota reached` (HTTP 429 countdown), `Server busy · 503`, `Error · 500/504`, and `Safety block` states from local transcripts, rolling 5-hour image call counts with a banana photo-frame micro-icon, an alert-only status dot on the collapsed floating pill (hidden when Ready), and a persisted **Nano Banana status** (`Show`/`Hide`) toggle in Settings.
 - **Floating Pill Auto-Collapse & Screen-Aware Expansion (v0.4.0)**: Smoothly tucks away the drag grip and close button after `0.75s` idle and expands them back on `0.3s` hover; expanding near the bottom of the screen detects the monitor work area and opens **upward** above the Dock while staying clamped horizontally.

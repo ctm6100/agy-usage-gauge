@@ -8,6 +8,7 @@ import type {
 } from '../core/types';
 import { renderContextCard } from './context-card';
 import { NEON_BANANA_ICON } from './icons';
+import { tickNanoBananaAgeElements } from './nano-banana-row';
 import { formatFiveHourCountdown, renderDedicatedPool, renderPoolCard } from './pool-cards';
 
 const DAY_PILLS = [
@@ -85,7 +86,7 @@ function syncHostTheme(ctx: ReturnType<App['getHostContext']>) {
 }
 
 const root = document.getElementById('app') as HTMLElement;
-const app = new App({ name: 'agy-usage-gauge', version: '0.4.1' });
+const app = new App({ name: 'agy-usage-gauge', version: '0.4.2' });
 
 function applyHostContext(ctx: ReturnType<App['getHostContext']>) {
   if (!ctx) return;
@@ -132,6 +133,7 @@ function tickFiveHourTimers() {
       label.textContent = text;
     }
   });
+  if (tickNanoBananaAgeElements(root, nowMs)) nbExpired = true;
   if (nbExpired && payload) {
     payload = { ...payload, now: new Date(nowMs).toISOString() };
     render();

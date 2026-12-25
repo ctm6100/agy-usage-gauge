@@ -1,6 +1,7 @@
 import type { ColorMode, StructuredGaugePayload } from '../core/types';
 import { updateTimelineClock } from '../core/pacing';
 import { renderContextCard } from './context-card';
+import { tickNanoBananaAgeElements } from './nano-banana-row';
 import { formatFiveHourCountdown, renderDedicatedPool, renderPoolCard } from './pool-cards';
 
 declare const __GAUGE_OVERLAY_CSS__: string;
@@ -172,6 +173,7 @@ if (!window.__agyUsageGaugeOverlay) {
         if (el.dataset.nbReset === '1') nbExpired = true;
       } else if (label) label.textContent = text;
     });
+    if (tickNanoBananaAgeElements(content, nowMs)) nbExpired = true;
     if (nbExpired && visiblePayload) {
       visiblePayload = { ...visiblePayload, now: new Date(nowMs).toISOString() };
       render(visiblePayload);

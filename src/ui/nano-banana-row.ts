@@ -2,6 +2,8 @@ import type { NanoBananaStatus } from '../core/types.js';
 import { BANANA_PHOTO_ICON, NEON_BANANA_ICON } from './icons.js';
 
 const CLOCK_SVG = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.4"/></svg>`;
+const BUSY_TTL_MS = 15 * 60_000;
+const ERROR_TTL_MS = 10 * 60_000;
 
 function escapeHtml(text: string): string {
   return text
@@ -37,6 +39,12 @@ export function formatRelativeAge(isoTimestamp: string | undefined, nowMs = Date
   return `${diffHour}h ago`;
 }
 
+function readyDetail(recentCalls5h: number): string {
+  return recentCalls5h > 0
+    ? `Nano Banana ready · ${recentCalls5h} image ${recentCalls5h === 1 ? 'call' : 'calls'} in last 5h`
+    : 'Nano Banana ready';
+}
+
 function resolveEffectiveStatus(
   status: NanoBananaStatus | null | undefined,
   nowMs: number,
@@ -51,13 +59,53 @@ function resolveEffectiveStatus(
         ...status,
         state: 'ready',
         resetAt: undefined,
-        detail: status.recentCalls5h > 0
-          ? `Nano Banana ready · ${status.recentCalls5h} image ${status.recentCalls5h === 1 ? 'call' : 'calls'} in last 5h`
-          : 'Nano Banana ready',
+        httpStatus: undefined,
+        errorCode: undefined,
+        model: undefined,
+        detail: readyDetail(status.recentCalls5h),
+      };
+    }
+  } else if (status.state === 'server_busy' || status.state === 'error' || status.state === 'blocked') {
+    const eventMs = status.lastEventAt ? Date.parse(status.lastEventAt) : NaN;
+    const ttlMs = status.state === 'server_busy' ? BUSY_TTL_MS : ERROR_TTL_MS;
+    if (Number.isFinite(eventMs) && nowMs - eventMs >= ttlMs) {
+      return {
+        ...status,
+        state: 'ready',
+        httpStatus: undefined,
+        errorCode: undefined,
+        model: undefined,
+        detail: readyDetail(status.recentCalls5h),
       };
     }
   }
   return status;
+}
+
+export interface AgeTickRoot {
+  querySelectorAll(selector: string): Iterable<{
+    dataset?: Record<string, string | undefined>;
+    textContent: string | null;
+  }>;
+}
+
+export function tickNanoBananaAgeElements(root: AgeTickRoot, nowMs = Date.now()): boolean {
+  let expired = false;
+  for (const el of root.querySelectorAll('[data-nb-age]')) {
+    const tsIso = el.dataset?.nbAge;
+    if (!tsIso) continue;
+    const ts = Date.parse(tsIso);
+    const ttl = Number(el.dataset?.nbTtl);
+    if (Number.isFinite(ts) && Number.isFinite(ttl) && ttl > 0 && nowMs - ts >= ttl) {
+      expired = true;
+      continue;
+    }
+    const nextText = formatRelativeAge(tsIso, nowMs);
+    if (nextText !== null && el.textContent !== nextText) {
+      el.textContent = nextText;
+    }
+  }
+  return expired;
 }
 
 export function renderNanoBananaFooter(
@@ -94,7 +142,9 @@ export function renderNanoBananaFooter(
     badgeLabel = `Server busy · ${effective.httpStatus ?? 503}`;
     pulseDot = true;
     const age = formatRelativeAge(effective.lastEventAt, nowMs);
-    if (age) metaHtml = `<span class="nb-meta">${escapeHtml(age)}</span>`;
+    if (age && effective.lastEventAt) {
+      metaHtml = `<span class="nb-meta" data-nb-age="${escapeHtml(effective.lastEventAt)}" data-nb-ttl="${BUSY_TTL_MS}">${escapeHtml(age)}</span>`;
+    }
     tooltip = effective.detail || `Google server out of capacity for ${effective.model ?? 'gemini-nano-banana-3'} (not your quota)`;
   } else if (effective.state === 'error') {
     avatarClass = 'is-busy';
@@ -102,14 +152,18 @@ export function renderNanoBananaFooter(
     const code = effective.httpStatus ?? 500;
     badgeLabel = code === 504 ? 'Timeout · 504' : `Error · ${code}`;
     const age = formatRelativeAge(effective.lastEventAt, nowMs);
-    if (age) metaHtml = `<span class="nb-meta">${escapeHtml(age)}</span>`;
+    if (age && effective.lastEventAt) {
+      metaHtml = `<span class="nb-meta" data-nb-age="${escapeHtml(effective.lastEventAt)}" data-nb-ttl="${ERROR_TTL_MS}">${escapeHtml(age)}</span>`;
+    }
     tooltip = effective.detail || `Transient image generation error (HTTP ${code})`;
   } else if (effective.state === 'blocked') {
     avatarClass = 'is-dim';
     pillClass = 'is-muted';
     badgeLabel = 'Safety block';
     const age = formatRelativeAge(effective.lastEventAt, nowMs);
-    if (age) metaHtml = `<span class="nb-meta">${escapeHtml(age)}</span>`;
+    if (age && effective.lastEventAt) {
+      metaHtml = `<span class="nb-meta" data-nb-age="${escapeHtml(effective.lastEventAt)}" data-nb-ttl="${ERROR_TTL_MS}">${escapeHtml(age)}</span>`;
+    }
     tooltip = effective.detail || `Last image blocked (${effective.errorCode ?? 'IMAGE_SAFETY'})`;
   }
 

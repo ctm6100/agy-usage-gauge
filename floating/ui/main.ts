@@ -11,7 +11,7 @@ import type {
 } from '../../src/core/types.js';
 import { renderContextCard } from '../../src/ui/context-card.js';
 import { CLAUDE_ICON, GEMINI_ICON, NEON_BANANA_ICON } from '../../src/ui/icons.js';
-import { renderNanoBananaFooter, renderNanoBananaPillDot } from '../../src/ui/nano-banana-row.js';
+import { renderNanoBananaFooter, renderNanoBananaPillDot, tickNanoBananaAgeElements } from '../../src/ui/nano-banana-row.js';
 
 const PILL_WIDTH = 348;
 const PILL_HEIGHT = 48;
@@ -273,6 +273,7 @@ function tickFiveHourTimers() {
       label.textContent = text;
     }
   });
+  if (tickNanoBananaAgeElements(document, nowMs)) nbExpired = true;
   if (nbExpired && state.payload) {
     state.payload = { ...state.payload, now: new Date(nowMs).toISOString() };
     render();
