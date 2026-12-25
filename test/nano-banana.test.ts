@@ -80,14 +80,14 @@ test('detects image-bucket 429 quota reached and expires back to ready after res
 test('detects baseline 429 on image-generator subagent system message', (t) => {
   const brainDir = makeBrainDir(t);
   const eventAt = Date.parse('2026-12-19T19:39:26.000Z');
+  const loggedAt = Date.parse('2026-12-19T19:45:00.000Z');
   writeTranscript(brainDir, 'e013545f-test', [
     {
-      type: 'GENERIC',
-      source: 'SYSTEM',
-      created_at: '2026-12-19T19:39:26.000Z',
+      type: 'SYSTEM_MESSAGE',
+      created_at: new Date(loggedAt).toISOString(),
       content: '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-19T19:39:26Z sender=system priority=MESSAGE_PRIORITY_HIGH content=The subagent Helium Low Icon Generator (image-generator) with id "cd0c78fb" encountered an error and has either stopped or failed to start execution: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h11m56s.\n</SYSTEM_MESSAGE>',
     },
-  ], eventAt);
+  ], loggedAt);
 
   const tracker = createNanoBananaTracker({ directory: brainDir, scanThrottleMs: 0 });
   const status = tracker.readCurrent(eventAt + 10_000);
@@ -95,7 +95,27 @@ test('detects baseline 429 on image-generator subagent system message', (t) => {
   assert.equal(status.quotaScope, 'baseline');
   assert.equal(status.httpStatus, 429);
   assert.equal(status.recentCalls5h, 0);
+  assert.equal(status.lastEventAt, new Date(eventAt).toISOString());
   assert.equal(status.resetAt, new Date(eventAt + parseDurationMs('3h11m56s')!).toISOString());
+});
+
+test('ignores read_file output containing baseline 429 system message fixture', (t) => {
+  const brainDir = makeBrainDir(t);
+  const now = Date.parse('2026-12-25T19:20:41.000Z');
+  writeTranscript(brainDir, 'conv-read-file-fixture', [
+    {
+      type: 'GENERIC',
+      source: 'MODEL',
+      status: 'DONE',
+      created_at: new Date(now).toISOString(),
+      content: '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-25T19:20:41Z sender=system priority=MESSAGE_PRIORITY_HIGH content=The subagent Helium Low Icon Generator (image-generator) with id "cd0c78fb" encountered an error and has either stopped or failed to start execution: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h11m56s.\n</SYSTEM_MESSAGE>',
+    },
+  ], now);
+
+  const tracker = createNanoBananaTracker({ directory: brainDir, scanThrottleMs: 0 });
+  const status = tracker.readCurrent(now + 10_000);
+  assert.equal(status.state, 'ready');
+  assert.equal(status.recentCalls5h, 0);
 });
 
 test('detects 503 server busy, 500/504 errors, and safety blocks with TTL expiry', (t) => {

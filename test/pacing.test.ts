@@ -336,7 +336,7 @@ describe('computePoolTimeline', () => {
   });
 
   it('hides the 5h countdown timer when 5h quota is 100% full', () => {
-    const now = new Date(2026, 11, 22, 11, 14);
+    const now = new Date();
     const futureReset = new Date(now.getTime() + 4 * 3_600_000 + 59 * 60_000 + 54_000).toISOString();
     const fullPool = {
       id: 'gemini' as const,

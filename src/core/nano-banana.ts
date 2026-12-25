@@ -16,7 +16,7 @@ const IMAGE_QUOTA_429_RE =
   /image generation quota exceeded[\s\S]*?(?:ResourceExhausted,\s*HTTP\s*429|RESOURCE_EXHAUSTED\s*\(code\s*429\))[\s\S]*?reset(?:s)?\s+(?:after|in)\s+((?:\d+h)?(?:\d+m)?(?:\d+s)?)/i;
 
 const BASELINE_QUOTA_429_RE =
-  /sender=system\b[^\n]*\bcontent=The subagent [^\n]*\(image-generator\)[^\n]*encountered an error[^\n]*RESOURCE_EXHAUSTED\s*\(code\s*429\):[^\n]*Resets?\s+in\s+((?:\d+h)?(?:\d+m)?(?:\d+s)?)/i;
+  /^\[Message\]\s+timestamp=([0-9T:+\-.Z]+)\s+sender=system\b[^\n]*\bcontent=The subagent [^\n]*\(image-generator\)[^\n]*encountered an error[^\n]*RESOURCE_EXHAUSTED\s*\(code\s*429\):[^\n]*Resets?\s+in\s+((?:\d+h)?(?:\d+m)?(?:\d+s)?)/im;
 
 const SERVER_BUSY_503_RE =
   /image failed to generate:[\s\S]*?(?:Unavailable,\s*HTTP\s*503|UNAVAILABLE\s*\(code\s*503\))[\s\S]*?(?:No capacity available for model\s+([\w.-]+))?/i;
@@ -31,7 +31,6 @@ const STEP_ERROR_MARKER_RE = /Encountered error in step execution:|image failed 
 const IMAGE_CONTEXT_RE = /image failed to generate:|generate_image/i;
 const COMPLETED_AT_RE = /Completed At:\s*([0-9T:+\-.Z]+)/i;
 const CREATED_AT_RE = /Created At:\s*([0-9T:+\-.Z]+)/i;
-const SYSTEM_SENDER_RE = /sender=system/i;
 
 const isValidId = (id: string): boolean =>
   id.length > 0 && id.length <= 128 && !/[^\w-]/.test(id);
@@ -108,9 +107,10 @@ function isErrorStep(step: TranscriptStep): boolean {
   return false;
 }
 
-function isSystemMessage(step: TranscriptStep, text: string): boolean {
+function isSystemMessage(step: TranscriptStep): boolean {
   const source = typeof step.source === 'string' ? step.source.toUpperCase() : '';
-  return source === 'SYSTEM' || (SYSTEM_SENDER_RE.test(text) && /<SYSTEM_MESSAGE>/i.test(text));
+  const type = typeof step.type === 'string' ? step.type.toUpperCase() : '';
+  return source === 'SYSTEM' || type === 'SYSTEM_MESSAGE';
 }
 
 function hasGenerateImageCall(step: TranscriptStep): boolean {
@@ -122,18 +122,20 @@ function hasGenerateImageCall(step: TranscriptStep): boolean {
 }
 
 function classifyErrorStep(step: TranscriptStep, text: string, at: number): ParsedEvent | null {
-  if (isSystemMessage(step, text)) {
+  if (isSystemMessage(step)) {
     const baseMatch = BASELINE_QUOTA_429_RE.exec(text);
     if (baseMatch) {
-      const durMs = parseDurationMs(baseMatch[1]);
+      const msgMs = Date.parse(baseMatch[1]);
+      const eventAt = Number.isFinite(msgMs) ? msgMs : at;
+      const durMs = parseDurationMs(baseMatch[2]);
       if (durMs !== null) {
         return {
           kind: 'quota_reached',
-          at,
+          at: eventAt,
           quotaScope: 'baseline',
           httpStatus: 429,
           errorCode: 'RESOURCE_EXHAUSTED',
-          resetAt: new Date(at + durMs).toISOString(),
+          resetAt: new Date(eventAt + durMs).toISOString(),
           detail: 'Baseline quota reached (HTTP 429 RESOURCE_EXHAUSTED)',
         };
       }
